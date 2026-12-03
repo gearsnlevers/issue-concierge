@@ -242,6 +242,7 @@ Templates are in `shared/`. A repository can also supply an environment agent (s
 │   ├── issue-concierge-paths.mjs
 │   ├── issue-concierge-settings.mjs
 │   ├── issue-concierge-state.mjs
+│   ├── issue-concierge-triggers.mjs
 │   ├── issue-concierge-updater.mjs
 │   ├── janitor.mjs
 │   ├── opt-out.mjs
