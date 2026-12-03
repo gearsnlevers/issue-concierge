@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   AGENT_QUIET_MINUTES, CONCIERGE_LABELS, GATE_LABELS, LEGACY_OPTIONS_MARKER, OPTIONS_MARKER, PLAN_OWED_MINUTES, QUEUES, STUCK_AFTER_MINUTES, agentPullFor, aicOf, ago, assignedAt, classify, closesIssue, compareVersions,
-  isAnalysis, isConciergeLabel, GATE_PREFIX, MAINTAINER_ROLES, isOptionsComment, labelledAt, latestRelease, queueOf, readPin, reporterReplies, runHealth, safeText, shortGateName, spend, tokenExpiry,
+  isAnalysis, isConciergeLabel, GATE_PREFIX, MAINTAINER_ROLES, isOptionsComment, labelledAt, latestRelease, queueOf, policyBlocked, readPin, reporterReplies, runHealth, safeText, shortGateName, spend, tokenExpiry,
 } from './issue-concierge-state.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -369,4 +369,44 @@ test('ago: never finer than an hour, so that the page changes at most once an ho
   assert.equal(ago(48 * 3600000), '2 d');
   assert.equal(ago(3.9 * 86400000), '3 d');
   assert.equal(ago(-5000), 'under 1 h');
+});
+
+test('policyBlocked: runs of pull_request_target that ended startup_failure in the last seven days, in any workflow, and nothing else', () => {
+  const run = (name, event, conclusion, at, extra = {}) => ({ name, event, conclusion, status: 'completed', created_at: at, html_url: `https://x/${name}`, ...extra });
+  const out = policyBlocked(
+    [
+      run('Issue Concierge 4a ▸ Janitor', 'pull_request_target', 'startup_failure', '2026-10-27T10:00:00Z'),
+      run('Issue Concierge 4a ▸ Janitor', 'pull_request_target', 'startup_failure', '2026-10-26T10:00:00Z'),
+      run('Issue Concierge 1c ▸ Dependency Watch', 'pull_request_target', 'startup_failure', '2026-10-21T13:00:00Z'),
+      run('Records integrity', 'pull_request_target', 'startup_failure', '2026-10-27T09:00:00Z'),
+      // not counted: another event, a run that started, a run that is too old, a run without the fields
+      run('Issue Concierge 4a ▸ Janitor', 'schedule', 'startup_failure', '2026-10-27T10:00:00Z'),
+      run('Issue Concierge 4a ▸ Janitor', 'pull_request', 'startup_failure', '2026-10-27T10:00:00Z'),
+      run('Issue Concierge 4a ▸ Janitor', 'pull_request_target', 'failure', '2026-10-27T10:00:00Z'),
+      run('Issue Concierge 4a ▸ Janitor', 'pull_request_target', 'skipped', '2026-10-27T10:00:00Z'),
+      run('Issue Concierge 4a ▸ Janitor', 'pull_request_target', 'success', '2026-10-27T10:00:00Z'),
+      run('Issue Concierge 4a ▸ Janitor', 'pull_request_target', 'startup_failure', '2026-10-19T11:59:59Z'),
+      { name: 'Issue Concierge 4a ▸ Janitor', conclusion: 'startup_failure', created_at: '2026-10-27T10:00:00Z' },
+    ],
+    { now: NOW }
+  );
+  assert.deepEqual(out, {
+    count: 4,
+    workflows: [
+      { name: 'Issue Concierge 4a ▸ Janitor', count: 2 },
+      { name: 'Issue Concierge 1c ▸ Dependency Watch', count: 1 },
+      { name: 'Records integrity', count: 1 },
+    ],
+  });
+  assert.deepEqual(policyBlocked([], { now: NOW }), { count: 0, workflows: [] });
+  const edge = (at) => policyBlocked([run('W', 'pull_request_target', 'startup_failure', at)], { now: NOW }).count;
+  assert.equal(edge('2026-10-20T12:00:00Z'), 1, 'exactly seven days ago is still in');
+  assert.equal(edge('2026-10-20T11:59:59Z'), 0);
+  assert.equal(policyBlocked([run('W', 'pull_request_target', 'startup_failure', '2026-10-27T11:00:00Z')], { now: NOW, days: 0 }).count, 0, 'the window is a parameter');
+});
+
+test('policyBlocked leaves runHealth alone: the same run is a failure of the gate and a refused run, and both numbers say so', () => {
+  const runs = [{ name: 'Issue Concierge 4a ▸ Janitor', event: 'pull_request_target', conclusion: 'startup_failure', status: 'completed', created_at: '2026-10-27T10:00:00Z', html_url: 'https://x/1' }];
+  assert.equal(runHealth(runs, { now: NOW }).failures.length, 1);
+  assert.equal(policyBlocked(runs, { now: NOW }).count, 1);
 });

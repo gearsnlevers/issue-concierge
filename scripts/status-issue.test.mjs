@@ -270,6 +270,59 @@ test('health shows the last good run, failures with a link, the pin, and each st
   assert.match(render(summarize({ ...f, pin: { source: null, version: null, channel: 'stable' } }, SETTINGS, NOW)), /No pin file/);
 });
 
+// GitHub's default policy for `pull_request_target`: a run of that event that ends `startup_failure` was not started. The page says so only
+// when there is such a run, counts it in any workflow, and points to the section that says what to do.
+
+const POLICY_LINK = 'https://github.com/gearsnlevers/issue-concierge/blob/main/docs/deployment.md#actions-event-policy-for-public-repositories';
+const refused = (name, at, extra = {}) => ({ name, event: 'pull_request_target', conclusion: 'startup_failure', status: 'completed', created_at: at, html_url: `https://x/${encodeURIComponent(name)}`, ...extra });
+
+test('health: runs of pull_request_target that ended startup_failure get one line, in any workflow, with the link; none, no line', () => {
+  const f = fixture();
+  const page = (runs) => render(summarize({ ...f, runs }, SETTINGS, NOW));
+  assert.doesNotMatch(page([]), /startup_failure|Actions event policy/, 'a quiet page stays quiet');
+  assert.doesNotMatch(page([refused('Issue Concierge 4a ▸ Janitor', ago(2 * D), { event: 'schedule' }), refused('Issue Concierge 4a ▸ Janitor', ago(9 * D)), refused('x', ago(H), { conclusion: 'failure' })]), /startup_failure|Actions event policy/, 'another event, too old, started');
+
+  const body = page([
+    refused('Issue Concierge 4a ▸ Janitor', ago(2 * H)),
+    refused('Issue Concierge 4a ▸ Janitor', ago(3 * H)),
+    refused('Issue Concierge 3c PR Triage', ago(4 * H)),
+    refused('Records integrity', ago(5 * H)),
+  ]);
+  const line = body.split('\n').filter((l) => l.includes('startup_failure'));
+  assert.equal(line.length, 1, 'one line');
+  assert.equal(line[0], `- ⚠ 4 runs of \`pull_request_target\` ended \`startup_failure\` in the last 7 days (4a ▸ Janitor (2), 3c PR Triage (1), Records integrity (1)): GitHub did not start them. In a public repository the usual cause is GitHub's default policy for that event, and a repository admin lifts it with an Actions event policy: [what to do](${POLICY_LINK})`);
+  assert.ok(body.indexOf(line[0]) > body.indexOf('- Failed runs in the last 7 days: 3'), 'in the Health section, after the failed runs of the gates');
+  assert.ok(body.indexOf(line[0]) < body.indexOf('- Pinned:'), 'and before the pin');
+  assert.match(body, /- Failed runs in the last 7 days: 3\n/, 'the gates\' own count is as it was: the Concierge\'s three, not Records integrity');
+
+  const json = (b) => JSON.parse(b.split('```json\n')[1].split('\n```')[0]);
+  assert.equal(json(body).notStartedRuns7d, 4, 'the same number is in the JSON of the page (record 0040)');
+  assert.equal(json(body).failedRuns7d, 3);
+  assert.equal(json(page([])).notStartedRuns7d, 0);
+
+  const one = page([refused('Records integrity', ago(H))]);
+  assert.match(one, /- ⚠ 1 run of `pull_request_target` ended `startup_failure` in the last 7 days \(Records integrity \(1\)\): GitHub did not start it\./);
+  assert.match(one, /- Failed runs in the last 7 days: none/, 'a workflow that is not the Concierge\'s is not a failed gate');
+});
+
+test('health: the refused runs name at most three workflows, and a name is safe text', () => {
+  const f = fixture();
+  const names = ['Issue Concierge 1c ▸ Dependency Watch', 'Issue Concierge 3b ▸ PR Ready Signal', 'Issue Concierge 3c PR Triage', 'Issue Concierge 4a ▸ Janitor', 'Records integrity'];
+  const body = render(summarize({ ...f, runs: names.map((n, i) => refused(n, ago((i + 1) * H))) }, SETTINGS, NOW));
+  assert.match(body, /- ⚠ 5 runs of `pull_request_target` ended `startup_failure` in the last 7 days \(1c ▸ Dependency Watch \(1\), 3b ▸ PR Ready Signal \(1\), 3c PR Triage \(1\) and 2 more\): GitHub did not start them\./);
+  const evil = render(summarize({ ...f, runs: [refused('@everyone [x](https://evil) <b>#1', ago(H))] }, SETTINGS, NOW));
+  const line = evil.split('\n').find((l) => l.includes('startup_failure'));
+  assert.ok(!/@everyone|\[x\]\(|<b>|#1\b/.test(line.split(': GitHub did not')[0]), 'no mention, link, tag or issue reference from a workflow name');
+});
+
+test('health: the refused runs are counted from the runs the page reads, which are the newest 300 at most', () => {
+  // The listing is three pages of a hundred, newest first (tools/actions-policy-docs.test.mjs pins the docs that say so); a run beyond it is not seen.
+  const source = fs.readFileSync(path.join(HERE, 'status-issue.mjs'), 'utf8');
+  assert.match(source, /for \(let page = 1; page <= 3; page \+= 1\) \{\n\s+const res = get\(`repos\/\$\{env\.GITHUB_REPOSITORY\}\/actions\/runs\?per_page=100&page=\$\{page\}&created=/);
+  const runs = [...Array.from({ length: 299 }, () => ({ name: 'CI', event: 'push', conclusion: 'success', status: 'completed', created_at: ago(H) })), refused('Issue Concierge 4a ▸ Janitor', ago(H))];
+  assert.equal(summarize({ ...fixture(), runs }, SETTINGS, NOW).health.blocked.count, 1, 'the last run of a full listing is counted');
+});
+
 test('spend and settings are on the page, and so is every settings line that could not be used', () => {
   const f = fixture();
   f.comments.push({ ...comment(3, 'github-actions[bot]', ago(2 * H)), body: '> Generated by [Issue Concierge 2a Plan Worker](https://x) for #3 · copilot · auto · ~14 AIC · ⊞ 4.5K' });
