@@ -38,7 +38,7 @@ function name(text) {
 
 /** The lines of the YAML: the file itself, or the frontmatter of a definition. null when the frontmatter never ends. */
 function yamlLines(text, markdown) {
-  const lines = String(text ?? '').replace(/^﻿/, '').split(/\r\n|\r|\n/);
+  const lines = String(text ?? '').replace(/^\uFEFF/, '').split(/\r\n|\r|\n/);
   if (!markdown) return lines;
   if (lines[0].trimEnd() !== '---') return [];
   const end = lines.findIndex((line, i) => i > 0 && /^(?:---|\.\.\.)\s*$/.test(line));
@@ -95,7 +95,6 @@ export function declaredEvents(text, file = '') {
     block.push(line);
   }
   if (block.length === 0) return [];
-  if (block.some((line) => /\t/.test(line.match(/^\s*/)[0]))) return null;
 
   const indent = block[0].search(/\S/);
   if (/^-(?:\s|$)/.test(block[0].trim())) {

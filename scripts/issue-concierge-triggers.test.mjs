@@ -80,6 +80,7 @@ test('the same event written the other ways YAML allows: a scalar, a list in bra
   assert.deepEqual(found('"on":\n  pull_request_target:\n'), ['pull_request_target']);
   assert.deepEqual(found('on: [push, pull_request_target]\n'), ['push', 'pull_request_target']);
   assert.deepEqual(found("on: [ 'push' , \"pull_request_target\" ] # c\n"), ['push', 'pull_request_target']);
+  assert.deepEqual(found('on: [push, pull_request_target] # see [the docs]\n'), ['push', 'pull_request_target'], 'a bracket in the comment');
   assert.deepEqual(found('on:\n  - push\n  - pull_request_target\n'), ['push', 'pull_request_target']);
   assert.deepEqual(found('on:\n- push\n- pull_request_target  # at the margin\njobs:\n  a: {}\n'), ['push', 'pull_request_target']);
   assert.deepEqual(found('on:\r\n  "pull_request_target":\r\n    types: [closed]\r\n'), ['pull_request_target']);
@@ -107,6 +108,7 @@ test('what the reader does not understand is null, never "no event"', () => {
     'on:\n  <<: *base\n  push:\n',
     'on:\n  push:\n pull_request_target:\n',
     'on:\n\tpush:\n',
+    'on:\n\t- push\n',
     'on:\n  - push:\n      branches: [main]\n',
     'on:\n  - push\n    - nested\n',
     'on:\n  ? push\n',
