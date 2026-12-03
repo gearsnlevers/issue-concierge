@@ -109,7 +109,7 @@ test('the section says what the brief of a maintainer needs: the symptom, who, t
 test('the section is public text of the Concierge: only GitHub\'s documentation is linked, nothing private, no token, no session link', () => {
   const hosts = new Set([...section.matchAll(/https?:\/\/[^\s)]+/g)].map((m) => new URL(m[0]).host));
   assert.deepEqual([...hosts], ['docs.github.com'], 'a link to the page of GitHub and no other');
-  assert.doesNotMatch(section, /ghp_|github_pat_|claude\.ai|\/Users\/|\.local\b/);
+  assert.doesNotMatch(section, /ghp_|github_pat_|\/Users\/|\.local\b|session_/);
   assert.match(section, /OWNER\/REPO/, 'the commands are for a repository the reader names');
 });
 
