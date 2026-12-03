@@ -4,7 +4,8 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { classify } from '../tools/build-release-manifest.mjs';
+import { fileURLToPath } from 'node:url';
+import { buildManifest, classify } from '../tools/build-release-manifest.mjs';
 import {
   parseConfig,
   renderConfig,
@@ -27,8 +28,10 @@ import {
   bothWarnings,
   main,
   realContext,
+  renderEventPolicy,
   renderMoved,
   renderPrBody,
+  pullRequestTargetFiles,
 } from './issue-concierge-updater.mjs';
 import { LEGACY_DIR, plannedMoves } from './issue-concierge-paths.mjs';
 
@@ -710,5 +713,123 @@ test('the old secret still writes when it is the only one, and a branch that is 
     assert.ok(del, 'the deletion was tried');
     assert.equal(del.auth, 'Bearer old');
     assert.equal(seen.filter((c) => c.method === 'PATCH').length, 0, 'nothing open, nothing closed');
+  });
+});
+
+// GitHub's default policy for `pull_request_target`: the pull request names the files of the release that declare the event, because a
+// public repository needs an Actions event policy for them and the updater cannot see policies. Modelled on the secrets section.
+
+const TRIGGER = (events) => `name: x\non:\n${events.map((e) => `  ${e}:\n`).join('')}jobs:\n  a:\n    if: github.event_name == 'pull_request_target'\n`;
+const DEFINITION = (events) => `---\nname: "Issue Concierge 3c PR Triage"\non:\n${events.map((e) => `  ${e}:\n`).join('')}if: >-\n  github.event_name == 'pull_request_target'\n---\n\n# prompt that says pull_request_target\n`;
+const WITH_EVENT = {
+  ...V1,
+  'workflows/watch.yml': TRIGGER(['schedule', 'pull_request_target']),
+  'workflows/triage.md': DEFINITION(['pull_request_target']),
+  'workflows/quiet.yml': TRIGGER(['issues']),
+  'workflows/helper.md': DEFINITION(['issues']),
+};
+
+test('pullRequestTargetFiles: a plain workflow by its path, a definition by its compiled lock file, and only those that declare the event', async () => {
+  const h = harness();
+  h.add('v1.0.0', WITH_EVENT);
+  const fetched = await fetchRelease(h.ctx(), 'o/c', (await h.ctx().releases())[0]);
+  const desired = buildDesired({ manifest: fetched.manifest, contents: fetched.contents, related: null });
+  assert.deepEqual(pullRequestTargetFiles(desired), { files: ['.github/workflows/triage.lock.yml', '.github/workflows/watch.yml'], unreadable: [] });
+  // scripts and references are not workflows, even when their text says the word
+  const script = new Map([['.github/scripts/x.mjs', { kind: 'script', content: Buffer.from('on:\n  pull_request_target:\n') }]]);
+  assert.deepEqual(pullRequestTargetFiles(script), { files: [], unreadable: [] });
+  assert.deepEqual(pullRequestTargetFiles(new Map()), { files: [], unreadable: [] });
+});
+
+test('pullRequestTargetFiles: a file whose triggers cannot be read is listed apart, not taken for one that does not declare the event', () => {
+  const desired = new Map([
+    ['.github/workflows/odd.yml', { kind: 'workflow', content: Buffer.from('on: { push: {}, pull_request_target: {} }\n') }],
+    ['.github/workflows/odd-agent.md', { kind: 'definition', content: Buffer.from('---\non: *x\n---\n') }],
+    ['.github/workflows/fine.yml', { kind: 'workflow', content: Buffer.from(TRIGGER(['push'])) }],
+  ]);
+  assert.deepEqual(pullRequestTargetFiles(desired), { files: [], unreadable: ['.github/workflows/odd-agent.lock.yml', '.github/workflows/odd.yml'] });
+});
+
+test('renderEventPolicy: nothing when no file declares the event, the files and the link when one does, and the unreadable ones named', () => {
+  assert.deepEqual(renderEventPolicy(null), []);
+  assert.deepEqual(renderEventPolicy({ files: [], unreadable: [], docs: 'https://x' }), []);
+  const text = renderEventPolicy({ files: ['.github/workflows/a.yml', '.github/workflows/b.lock.yml'], unreadable: [], docs: 'https://x/docs' }).join('\n');
+  assert.match(text, /^## Actions event policy this release needs\n/);
+  assert.match(text, /GitHub blocks the `pull_request_target` event in a public repository that has no Actions event policy that allows it/);
+  assert.match(text, /startup_failure/);
+  assert.match(text, /A private or internal repository is not affected/);
+  assert.match(text, /These files of this release declare it:\n\n- `\.github\/workflows\/a\.yml`\n- `\.github\/workflows\/b\.lock\.yml`\n/);
+  assert.match(text, /a repository admin has to create a policy/);
+  assert.match(text, /has to list every event these workflows use, because it blocks the events it does not list/);
+  assert.match(text, /The updater cannot see policies/);
+  assert.match(text, /\nhttps:\/\/x\/docs\n/);
+  assert.doesNotMatch(text, /could not be read/);
+  const odd = renderEventPolicy({ files: [], unreadable: ['.github/workflows/odd.yml'], docs: 'https://x/docs' }).join('\n');
+  assert.match(odd, /The triggers of these files could not be read, so they may declare it too:\n\n- `\.github\/workflows\/odd\.yml`/);
+  assert.doesNotMatch(odd, /These files of this release declare it/);
+});
+
+test('a pull request body has the policy section after the secrets and before the warnings, and none when it is not asked for', () => {
+  const base = { from: 'v1', to: 'v2', notes: '', plan: { added: [], changed: [], removed: [] }, drift: [], labels: { created: [], missing: [] }, requires: { secrets: [{ name: 'S', purpose: 'p' }] }, warnings: ['w'] };
+  assert.doesNotMatch(renderPrBody(base), /Actions event policy/);
+  assert.doesNotMatch(renderPrBody({ ...base, eventPolicy: { files: [], unreadable: [], docs: 'https://x' } }), /Actions event policy/);
+  const body = renderPrBody({ ...base, eventPolicy: { files: ['.github/workflows/a.yml'], unreadable: [], docs: 'https://x' } });
+  assert.ok(body.indexOf('## Secrets this release needs') < body.indexOf('## Actions event policy this release needs'));
+  assert.ok(body.indexOf('## Actions event policy this release needs') < body.indexOf('## Warnings'));
+});
+
+test('an update whose release has files that declare pull_request_target says so, with the paths and a link to the docs of that release', async () => {
+  const h = harness();
+  h.add('v1.0.0', V1);
+  h.add('v1.1.0', WITH_EVENT);
+  const d = deployment({ '.github/workflows/issue-worker.md': 'worker v1\n', '.github/scripts/tool.mjs': 'tool v1\n' }, pinned('v1.0.0'));
+  const r = await run({ root: d.root }, h.ctx());
+  assert.equal(r.status, 'pull-request');
+  const body = h.calls.prs[0].body;
+  const section = body.slice(body.indexOf('## Actions event policy this release needs'));
+  assert.match(section, /- `\.github\/workflows\/triage\.lock\.yml`\n- `\.github\/workflows\/watch\.yml`\n/);
+  assert.doesNotMatch(section, /quiet\.yml|helper|triage\.md/, 'neither a file that does not declare it nor a definition under its source name');
+  assert.match(section, /\nhttps:\/\/github\.com\/o\/concierge\/blob\/v1\.1\.0\/docs\/deployment\.md#actions-event-policy-for-public-repositories\n/);
+});
+
+test('an update whose release has no such file has no such section, and neither has a pull request that only moves files', async () => {
+  const h = harness();
+  h.add('v1.0.0', V1);
+  h.add('v1.1.0', { ...V2, 'workflows/quiet.yml': TRIGGER(['issues', 'schedule']), 'workflows/helper.md': DEFINITION(['issues']) });
+  const d = deployment({ '.github/workflows/issue-worker.md': 'worker v1\n', '.github/scripts/tool.mjs': 'tool v1\n' }, pinned('v1.0.0'));
+  await run({ root: d.root }, h.ctx());
+  assert.doesNotMatch(h.calls.prs[0].body, /Actions event policy/);
+  const m = harness();
+  m.add('v1.1.0', WITH_EVENT);
+  const old = deployment({ ...OLD_FILES }, null);
+  old.write(LEGACY_CONFIG_PATH, renderConfig(pinned('v1.1.0')));
+  await run({ root: old.root }, m.ctx());
+  assert.match(m.calls.prs[0].body, /## Moved/);
+  assert.doesNotMatch(m.calls.prs[0].body, /Actions event policy/, 'the moves have a body of their own');
+});
+
+test('a file the reader cannot read is named in the pull request, and the update still goes through', async () => {
+  const h = harness();
+  h.add('v1.0.0', V1);
+  h.add('v1.1.0', { ...V2, 'workflows/odd.yml': 'on: { pull_request_target: {} }\n' });
+  const d = deployment({ '.github/workflows/issue-worker.md': 'worker v1\n', '.github/scripts/tool.mjs': 'tool v1\n' }, pinned('v1.0.0'));
+  const r = await run({ root: d.root }, h.ctx());
+  assert.equal(r.status, 'pull-request');
+  assert.match(h.calls.prs[0].body, /The triggers of these files could not be read, so they may declare it too:\n\n- `\.github\/workflows\/odd\.yml`/);
+});
+
+test('the real release: the policy section names the four files that declare the event, from the files and the manifest alone', async () => {
+  const root = fileURLToPath(new URL('..', import.meta.url));
+  const manifest = buildManifest({ root, version: '0.0.0-test' });
+  const contents = new Map(manifest.files.filter((f) => f.dest).map((f) => [f.path, fs.readFileSync(path.join(root, f.path))]));
+  const desired = buildDesired({ manifest, contents, related: null });
+  assert.deepEqual(pullRequestTargetFiles(desired), {
+    files: [
+      '.github/workflows/dependency-watch.yml',
+      '.github/workflows/janitor.yml',
+      '.github/workflows/pr-ready-signal.yml',
+      '.github/workflows/pr-triage.lock.yml',
+    ],
+    unreadable: [],
   });
 });
