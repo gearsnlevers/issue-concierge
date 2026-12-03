@@ -459,7 +459,7 @@ A plain Actions workflow (no LLM) keeps one pinned issue, "Issue Concierge statu
 | `scripts/issue-concierge-settings.mjs` | `.github/scripts/issue-concierge-settings.mjs` |
 | `scripts/issue-concierge-state.mjs` | `.github/scripts/issue-concierge-state.mjs` |
 
-It imports `janitor.mjs`, `opt-out.mjs`, `related-repo-closer.mjs` and `reporter-notify.mjs`, and those import more, so install every script of the release (the updater does). It writes the issue with the workflow token (`Issues: write`, as `github-actions[bot]`), reads the runs (`Actions: read`) and uses `SIGNAL_TOKEN` to pin the issue, to ask GitHub when that token expires, and, only when the workflow token may not, to read a commenter's repository role (to tell a maintainer's last word from a reporter's reply) and to list the collaborators for `mention-after-days`. It never writes with it. To tell the reporter's reply from another commenter's on an issue the Concierge opened from a report in a related repository, it reads that original issue (read-only, with the workflow token and then `SIGNAL_TOKEN`, only for a linked issue that has a reply); if the related repository cannot be read, the commenter is shown as another commenter. Without the secret the issue is still written, unpinned, and says so. The workflow is skipped for an issue that carries `no-auto-processing`, and the hourly run counts it.
+It imports `janitor.mjs`, `opt-out.mjs`, `related-repo-closer.mjs` and `reporter-notify.mjs`, and those import more, so install every script of the release (the updater does). It writes the issue with the workflow token (`Issues: write`, as `github-actions[bot]`), reads the runs (`Actions: read`) and uses `SIGNAL_TOKEN` to pin the issue, to ask GitHub when that token expires, and, only when the workflow token may not, to read a commenter's repository role (to tell a maintainer's last word from a reporter's reply) and to list the collaborators for `mention-after-days`. It never writes with it. To tell the reporter's reply from another commenter's on an issue the Concierge opened from a report in a related repository, it reads that original issue (read-only, with the workflow token and then `SIGNAL_TOKEN`, only for a linked issue that has a reply); if the related repository cannot be read, the commenter is shown as another commenter. Without the secret the issue is still written, unpinned, and says so. The workflow is skipped for an issue that carries `no-auto-processing`, and the hourly run counts it. The Health section has one more line when runs of the event `pull_request_target` ended `startup_failure` in the last seven days, in any workflow: it says how many, in which workflows, and links to [Actions event policy for public repositories](#actions-event-policy-for-public-repositories). With none it says nothing. It reads the same list of runs as the failed-runs line, the newest 300 at most, so in a repository with many runs it sees fewer than seven days.
 
 To turn it off, to change how far back it looks for reporter replies, or to have the maintainers mentioned on the status issue about what has waited for them for a number of days (`mention-after-days`, off by default; it lists the collaborators with the workflow token and then with `SIGNAL_TOKEN`), copy `shared/settings.yml` to `.github/issue-concierge/settings.yml` and edit it; `status-issue: false` closes and unpins the issue. A repository can hold three pinned issues; if there are three already, the status issue is created unpinned and the page says why.
 
@@ -491,7 +491,7 @@ While it is set, no gate, sweep, closer or notifier touches an issue or a pull r
 - `issue-worker` has `create-issue` enabled with `allowed-repos` containing the repository and `github-token` set to that secret;
 - `related-repo-closer.yml` has `CROSS_REPO` set to the repository and `CROSS_REPO_TOKEN` set to that secret (the updater writes both).
 
-It reports a warning for a related repository without a secret, or for an allowed repository that `related-repos.md` does not list. It warns, and never fails, about an issue template or form in `.github/ISSUE_TEMPLATE/` with `assignees:`, because an issue assigned to a person is kept out of the Concierge. It also prints notices, never failures, when the repository has neither `AGENTS.md` nor `.github/copilot-instructions.md` (see "Repository guidance" above) and when it has neither a `docs/decisions/` nor a `decisions/` folder (see "Decision records" above). It runs on pull requests that touch the workflows or the files of `.github/issue-concierge/`, and on demand. It also lists, as a notice, the files that are still in the old folder `.github/agentic-workflows/`, and warns about a file that is in both folders (the old one is ignored); neither fails the check in the 2.x releases. Install it in every deployment, even those without related repositories (it then passes immediately). Copy three files:
+It reports a warning for a related repository without a secret, or for an allowed repository that `related-repos.md` does not list. It warns, and never fails, about an issue template or form in `.github/ISSUE_TEMPLATE/` with `assignees:`, because an issue assigned to a person is kept out of the Concierge. It also prints notices, never failures, when the repository has neither `AGENTS.md` nor `.github/copilot-instructions.md` (see "Repository guidance" above) and when it has neither a `docs/decisions/` nor a `decisions/` folder (see "Decision records" above). It runs on pull requests that touch the workflows or the files of `.github/issue-concierge/`, and on demand. It prints a notice, never a warning or a failure, for the workflow files in `.github/workflows/` that declare `pull_request_target` (the `.lock.yml` of a definition, not its `.md`), because a public repository needs an Actions event policy for that event ([Actions event policy for public repositories](#actions-event-policy-for-public-repositories)). It has no network and no token, so it cannot see whether the repository is public or has the policy, and the notice says "if". It appears on every run of the check: every pull request that touches the paths the workflow lists (an update pull request always does) and every run by hand, in a private repository too. It also lists, as a notice, the files that are still in the old folder `.github/agentic-workflows/`, and warns about a file that is in both folders (the old one is ignored); neither fails the check in the 2.x releases. Install it in every deployment, even those without related repositories (it then passes immediately). Copy three files:
 
 | From this repository | To the consuming repository |
 |----------------------|-----------------------------|
@@ -499,7 +499,7 @@ It reports a warning for a related repository without a secret, or for an allowe
 | `scripts/check-deployment.mjs` | `.github/scripts/check-deployment.mjs` |
 | `scripts/dependency-watch.mjs` | `.github/scripts/dependency-watch.mjs` (already installed for the watcher; the check imports its parser) |
 
-Run it locally with `node .github/scripts/check-deployment.mjs` after `gh aw compile`.
+It also imports `issue-concierge-triggers.mjs`, which reads the `on:` of a workflow, so install every script of the release (the updater does). Run it locally with `node .github/scripts/check-deployment.mjs` after `gh aw compile`.
 
 What it cannot check, and you must: that the secret exists (`gh secret list`, or organization settings) and that the token has Issues: Read and write on the target repository and may be used by this repository.
 
@@ -654,6 +654,81 @@ Recommended settings on the default branch:
 
 These can be applied with classic branch protection or with a ruleset. Required reviews stay at 0 so that low-complexity / low-risk pull requests could auto-merge after checks pass, once auto-merge is enabled. Human review for medium and high items is enforced by the label gates and by maintainers, not by a blanket review requirement.
 
+### Actions event policy for public repositories
+
+**What GitHub does.** GitHub's documentation says it adds a default Actions event policy that blocks the `pull_request_target` event in a public repository that has no applicable policy of its own, and that it enforces the default from 2 December 2026 ([Securely using `pull_request_target`](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target)). The same page says a private or internal repository is not affected. Four files of the Concierge declare the event: `dependency-watch.yml`, `janitor.yml`, `pr-ready-signal.yml` and `pr-triage.md`, which is compiled to `pr-triage.lock.yml`. In a public repository without a policy, a run that this event would start does not start. PR triage has no other trigger, so a pull request that carries `pr-worker-ready` is never triaged. The other three have more triggers (a schedule, issue events) and lose only what the pull request event did: waking the watcher when a pull request merges, tidying labels when a pull request is labelled or closed, and signalling a draft that was taken out of draft.
+
+**How you recognise it.** The run ends `startup_failure`: it has no jobs, no log and no check run, and its page shows one annotation, "GitHub restricts `pull_request_target` on public repositories by default. To allow the event trigger, configure an Actions policy." A run that ended this way cannot be re-run; a new event starts a new run. `gh run list -R OWNER/REPO --event pull_request_target -L 10 --json workflowName,conclusion,createdAt` shows `startup_failure`. A pull request that carries `pr-worker-ready` gets no triage comment. The status issue counts such runs in its Health section, and `check-deployment` prints a notice. `startup_failure` has other causes too (an error in a workflow file, say): the annotation names the policy when the policy is the cause.
+
+**Who fixes it.** A repository admin, in Settings › Actions › Policies, or through the REST API with a token that has admin rights on the repository. The Concierge cannot create it for you.
+
+**The policy.** Save this as `policy.json`, with the file paths of your repository. They are the files that this release delivers and that declare `pull_request_target`; a gh-aw definition runs as its compiled `.lock.yml`, so the path is the lock file, not the `.md`. Both `include` and `exclude` are required.
+
+```json
+{
+  "name": "Allow pull_request_target for the Issue Concierge",
+  "enforcement": "active",
+  "conditions": {
+    "workflow_path": {
+      "include": [
+        ".github/workflows/dependency-watch.yml",
+        ".github/workflows/janitor.yml",
+        ".github/workflows/pr-ready-signal.yml",
+        ".github/workflows/pr-triage.lock.yml"
+      ],
+      "exclude": []
+    }
+  },
+  "rules": [
+    {
+      "type": "restrict_action_events",
+      "parameters": {
+        "allowed_events": [
+          "branch_protection_rule", "check_run", "check_suite", "create",
+          "delete", "deployment", "deployment_status", "discussion",
+          "discussion_comment", "fork", "gollum", "image_version",
+          "issue_comment", "issues", "label", "merge_group",
+          "milestone", "page_build", "project", "project_card",
+          "project_column", "public", "pull_request", "pull_request_review",
+          "pull_request_review_comment", "pull_request_target", "push", "registry_package",
+          "release", "repository_dispatch", "schedule", "status",
+          "watch", "workflow_call", "workflow_dispatch", "workflow_run"
+        ]
+      }
+    }
+  ]
+}
+```
+
+```bash
+gh api -X POST -H "X-GitHub-Api-Version: 2026-03-10" -H "Accept: application/vnd.github+json" \
+  repos/OWNER/REPO/actions/policies --input policy.json
+# the policies of the repository, including those it inherits from its organization:
+gh api -H "X-GitHub-Api-Version: 2026-03-10" "repos/OWNER/REPO/actions/policies?has_parents=true"
+```
+
+**The pitfall: list every event.** A policy that lists events blocks every event it does not list, for the workflows it targets. These four files also start for `issues`, `push`, `release`, `schedule` and `workflow_dispatch`, so a policy that lists `pull_request_target` alone would stop all of those. The list above is the whole list of the 36 events of GitHub's REST reference (API version 2026-03-10), which is the simplest safe choice. A shorter list is right only while it holds every event the named files use, and a later release may use another one.
+
+**Check that it worked.** The runs that had already ended `startup_failure` stay as they are, so a new event is needed: close a pull request you do not need (closing starts the janitor and the dependency watcher), then list the runs of that event:
+
+```bash
+gh run list -R OWNER/REPO --event pull_request_target -L 10 --json workflowName,conclusion,createdAt
+```
+
+`success`, `skipped` and `action_required` all mean the workflow started (`skipped`: its own condition said no; `action_required`: GitHub holds the run for a maintainer's approval, as it does for a run that the coding agent caused). `startup_failure` is the failure. A run you start by hand (`workflow_dispatch`) proves nothing: it is another event, which the default never blocked.
+
+**Private and internal repositories.** They need no policy, according to GitHub's page; we have not measured it.
+
+**Record Keeper.** The workflows of Record Keeper in the same repository that declare `pull_request_target` (`records-integrity.yml` and `records-setup-check.yml`) need the same: name them in this policy or in one of their own.
+
+**New releases.** The list above is the one of this release. A later release that delivers another file declaring `pull_request_target` needs its path in the policy. The update pull request names the files of its release in the section "Actions event policy this release needs", when an updater of this release or a later one made it (an update is made by the updater the repository already has, so the pull request that first brings this one does not have the section yet).
+
+**What was measured and what is not confirmed.**
+
+- Measured on 2026-12-02 and 2026-12-03, in three public repositories that run the Concierge: the runs of these four workflows ended `startup_failure` from the evening of 2026-12-02, with the annotation above and no jobs. GitHub's page, read on 2026-12-03, still says the default "currently runs in evaluate mode"; the runs were blocked anyway.
+- Observed in one repository, not confirmed: after a policy that named only two other workflows (those of Record Keeper), the runs of the four workflows ended `success`, `skipped` or `action_required` again. That suggests the default block no longer applies to a repository's other workflows once the repository has any active event policy. GitHub's page says only "applicable" policy and does not say which. If it holds, the policy also lifts the block for your own `pull_request_target` workflows that it does not name: look at them. Name the paths above in the policy anyway.
+- Not confirmed: that a policy naming exactly these four files lets them start (the policy in the observation named other files), and that the notice, the line of the status issue and the text of the update pull request lead a maintainer to this section: none has been seen in a deployment yet.
+
 ## 6. Enable auto-merge (optional)
 
 Auto-merge is aspirational and not enabled anywhere yet: the harness is new and has not proven reliable, and it must first stop out-of-scope issues reliably. The Concierge does not enable it or need it, and a maintainer merging by hand is the default.
@@ -666,6 +741,7 @@ Low/low pull requests that carry `pr-triage-handoff` and pass required checks ca
 
 - Open a test issue (or dispatch `issue-worker` with an issue number). Do it once from an account without write access as well: the agent job must run, and the `pre_activation` log must not say `does not meet requirements`.
 - Confirm only `issue-worker` starts. Other gates stay idle until their signal label is applied.
+- In a public repository, confirm that the runs of the event `pull_request_target` start: `gh run list -R OWNER/REPO --event pull_request_target -L 10 --json workflowName,conclusion,createdAt` shows `success`, `skipped` or `action_required`, never `startup_failure` (see [Actions event policy for public repositories](#actions-event-policy-for-public-repositories)). A run started by hand proves nothing.
 - Confirm the issue receives `issue-worker-ready`, then `issue-triage-handoff` (or `backlog` / `needs-info`), and that each gate label disappears when the next one appears, so only one shows at a time. A small, low-risk issue that is not urgent gets `low-hanging-fruit` together with `issue-triage-handoff`.
 - To promote a `backlog` issue by hand, remove `backlog` and add `issue-triage-handoff`; that is the same signal triage would have sent.
 - If the repository has an `AGENTS.md` or instruction files, confirm that the plan for an issue in an area an instruction file covers has a "Repository rules that apply" heading of at most five lines naming that file, that a pull request from the coding agent gets a "Repository rules:" line in the triage comment, and that a pull request which edits `AGENTS.md` is flagged for a maintainer instead of being judged by its own edit.
@@ -756,5 +832,6 @@ Nothing here is required: the Concierge reads the old names as well as the new o
 - [ ] PR ready signal installed (`pr-ready-signal.yml` and `pr-ready-signal.mjs`; needs `SIGNAL_TOKEN`)
 - [ ] Agent start watch installed (`agent-start-watch.yml` and `agent-start-watch.mjs`; needs `SIGNAL_TOKEN`; the updater does it); on an issue the coding agent reported it could not start on, the label `agent-start-failed` appears, the status issue lists it under "Needs you", and `/retry` closes the empty draft pull request and hands the issue on (not seen live yet)
 - [ ] Branch protection / ruleset configured (require PR, status checks, no force-push)
+- [ ] A public repository has an Actions event policy that allows `pull_request_target` for the Concierge's workflow files ([Actions event policy for public repositories](#actions-event-policy-for-public-repositories)), and `gh run list --event pull_request_target` shows no `startup_failure`
 - [ ] Auto-merge enabled (if low/low unattended merge is desired)
 - [ ] Test issue processed end-to-end
