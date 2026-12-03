@@ -719,7 +719,7 @@ gh run list -R OWNER/REPO --event pull_request_target -L 10 --json workflowName,
 
 **Private and internal repositories.** They need no policy, according to GitHub's page; we have not measured it.
 
-**Record Keeper.** The workflows of Record Keeper in the same repository that declare `pull_request_target` (`records-integrity.yml` and `records-setup-check.yml`) need the same: name them in this policy or in one of their own.
+**Record Keeper.** The workflow of Record Keeper in the same repository that declares `pull_request_target` (`records-integrity.yml`, the check `Records integrity`, in version 1.3.0 of the kit) needs the same: name it in this policy or in one of its own.
 
 **New releases.** The list above is the one of this release. A later release that delivers another file declaring `pull_request_target` needs its path in the policy. The update pull request names the files of its release in the section "Actions event policy this release needs", when an updater of this release or a later one made it (an update is made by the updater the repository already has, so the pull request that first brings this one does not have the section yet).
 
