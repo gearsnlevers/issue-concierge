@@ -29,6 +29,7 @@ files:
   - scripts/issue-concierge-paths.mjs
   - scripts/issue-concierge-settings.mjs
   - scripts/issue-concierge-state.mjs
+  - scripts/issue-concierge-triggers.mjs
   - scripts/commands.mjs
   - workflows/related-repo-closer.yml
   - scripts/related-repo-closer.mjs

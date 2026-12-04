@@ -16,7 +16,7 @@ A plain Actions workflow (`issue-concierge-updater.yml`, no LLM) runs daily and 
 
 The branch is rebuilt from scratch every run and is never merged into. That is why lock-file conflicts between update pull requests cannot happen: a pull request that waited for a week simply contains everything since the last merge. Merge it (squash is fine) or close it; the next run rebuilds it.
 
-The pull request body has the release notes, the files added, changed and removed, the labels created, the secrets the release needs (the updater cannot see secrets, so it lists them), and **local changes it overwrites**: managed files that differ from what the pinned release installs.
+The pull request body has the release notes, the files added, changed and removed, the labels created, the secrets the release needs (the updater cannot see secrets, so it lists them), the files of the release that declare `pull_request_target` with a link to what a public repository must do about GitHub's default policy for that event (the updater cannot see policies either; the section is in the body only when a file of the release declares the event), and **local changes it overwrites**: managed files that differ from what the pinned release installs.
 
 ## What is managed
 
@@ -80,7 +80,7 @@ export GH_TOKEN="$(gh auth token)"   # the updater reads GitHub unauthenticated 
 TAG="$(gh release list -R gearsnlevers/issue-concierge --exclude-pre-releases -L 1 --json tagName -q '.[0].tagName')"   # or the release you want to adopt
 git checkout -b issue-concierge/first-adoption
 mkdir -p .github/scripts
-for f in issue-concierge-updater issue-concierge-paths dependency-watch opt-out; do
+for f in issue-concierge-updater issue-concierge-paths issue-concierge-triggers dependency-watch opt-out; do
   gh api "repos/gearsnlevers/issue-concierge/contents/scripts/$f.mjs?ref=$TAG" --jq .content | base64 -d > ".github/scripts/$f.mjs"
 done
 node .github/scripts/issue-concierge-updater.mjs --local --source gearsnlevers/issue-concierge --target "$TAG"

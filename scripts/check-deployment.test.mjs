@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { checkDecisions, checkDeployment, checkGuidance, checkLegacyFolder, checkTemplates, DECISIONS_DIRS, GUIDANCE_FILES, main, readSafeOutputsConfig, TEMPLATE_DIR } from './check-deployment.mjs';
+import { checkDecisions, checkDeployment, checkGuidance, checkLegacyFolder, checkPullRequestTarget, checkTemplates, DECISIONS_DIRS, GUIDANCE_FILES, main, readSafeOutputsConfig, TEMPLATE_DIR, WORKFLOW_DIR } from './check-deployment.mjs';
 
 const RELATED = (secret = 'FRODO_CLI_ISSUES_TOKEN') => `
 this: rockcarver/frodo-lib
@@ -377,4 +377,66 @@ test('main: a template that assigns gives a warning and never changes the outcom
 test('the deployment check runs for a pull request that changes an issue template', () => {
   const on = fs.readFileSync(new URL('../workflows/check-deployment.yml', import.meta.url), 'utf8').split('\njobs:')[0];
   assert.ok(on.includes("- '.github/ISSUE_TEMPLATE/**'"));
+});
+
+// GitHub blocks `pull_request_target` in a public repository that has no Actions event policy for it. The check cannot see the policy or
+// whether the repository is public, so a workflow file that declares the event gets a notice (never a warning or a failure) that says "if".
+
+const DOCS = 'https://github.com/gearsnlevers/issue-concierge/blob/main/docs/deployment.md#actions-event-policy-for-public-repositories';
+const ON = (events) => `name: x\non:\n${events.map((e) => `  ${e}:\n`).join('')}jobs:\n  a:\n    if: github.event_name == 'pull_request_target'\n`;
+
+test('checkPullRequestTarget: one notice that names every workflow file that declares the event, and links to what to do', () => {
+  assert.equal(WORKFLOW_DIR, '.github/workflows');
+  const notices = checkPullRequestTarget({
+    'janitor.yml': ON(['issues', 'pull_request_target']),
+    'pr-triage.lock.yml': ON(['pull_request_target']),
+    'ci.yml': ON(['push', 'pull_request']),
+    'comment.yml': '# pull_request_target\non:\n  push:\n',
+  });
+  assert.equal(notices.length, 1);
+  assert.match(notices[0], /^\.github\/workflows\/janitor\.yml, \.github\/workflows\/pr-triage\.lock\.yml declare pull_request_target\. If this repository is public, GitHub blocks that event unless an Actions event policy allows it: the run ends startup_failure and the workflow does nothing\. A repository admin creates the policy \(a private or internal repository needs none\); what it has to say and how to check it: /);
+  assert.ok(notices[0].endsWith(DOCS));
+  assert.match(checkPullRequestTarget({ 'a.yml': ON(['pull_request_target']) })[0], /^\.github\/workflows\/a\.yml declares pull_request_target\./, 'one file, one verb');
+});
+
+test('checkPullRequestTarget: nothing for a repository whose workflows do not declare it, and the sources of definitions are not named twice', () => {
+  assert.deepEqual(checkPullRequestTarget({}), []);
+  assert.deepEqual(checkPullRequestTarget(undefined), []);
+  assert.deepEqual(checkPullRequestTarget({ 'ci.yml': ON(['push']), 'x.yaml': ON(['schedule']) }), []);
+  assert.deepEqual(checkPullRequestTarget({ 'pr-triage.md': '---\non:\n  pull_request_target:\n---\n', 'README.md': 'on:\n  pull_request_target:\n', 'notes.txt': ON(['pull_request_target']) }), [], 'only the YAML files run');
+  assert.equal(checkPullRequestTarget({ 'a.yaml': ON(['pull_request_target']) }).length, 1, 'either extension');
+  assert.equal(checkPullRequestTarget({ 'A.YML': ON(['pull_request_target']) }).length, 1);
+});
+
+test('checkPullRequestTarget: a file whose triggers cannot be read gets a notice of its own, not silence', () => {
+  const notices = checkPullRequestTarget({ 'odd.yml': 'on: { push: {}, pull_request_target: {} }\n', 'janitor.yml': ON(['pull_request_target']), 'fine.yml': ON(['push']) });
+  assert.equal(notices.length, 2);
+  assert.match(notices[0], /^\.github\/workflows\/janitor\.yml declares pull_request_target\./);
+  assert.match(notices[1], /^The triggers of \.github\/workflows\/odd\.yml could not be read, so it may declare pull_request_target \(a public repository needs an Actions event policy for that event\): /);
+  assert.ok(notices[1].endsWith(DOCS));
+  assert.match(checkPullRequestTarget({ 'a.yml': 'on: *x\n', 'b.yml': 'on: *y\n' })[0], /^The triggers of \.github\/workflows\/a\.yml, \.github\/workflows\/b\.yml could not be read, so they may declare/);
+});
+
+test('main: the notice is printed with the other notices, never as a warning or an error, and never changes the exit code', () => {
+  const quiet = { 'AGENTS.md': '# Agents', 'docs/decisions/README.md': '# D' };
+  const declares = runMain({ ...quiet, '.github/workflows/janitor.yml': ON(['pull_request_target']), '.github/workflows/ci.yml': ON(['push']) });
+  assert.equal(declares.code, 0);
+  assert.match(declares.out, /^::notice::\.github\/workflows\/janitor\.yml declares pull_request_target\. If this repository is public/m);
+  assert.doesNotMatch(declares.out, /ci\.yml/);
+  assert.doesNotMatch(declares.out, /::warning::|::error::/);
+  assert.match(declares.out, /nothing to check/, 'the rest of the check goes on');
+  const none = runMain({ ...quiet, '.github/workflows/ci.yml': ON(['push']) });
+  assert.doesNotMatch(none.out, /pull_request_target|startup_failure/);
+  assert.doesNotMatch(runMain({ ...quiet }).out, /pull_request_target/, 'no workflow folder at all');
+  assert.equal(runMain({ ...quiet, '.github/workflows': 'x' }).code, 0, 'a file of that name is not a folder');
+  assert.equal(runMain({ ...quiet, '.github/workflows/sub': null }).code, 0, 'a directory inside it is not a workflow');
+  assert.doesNotMatch(runMain({ ...quiet, '.github/workflows/sub.yml': null }).out, /pull_request_target/, 'nor is a directory called sub.yml');
+  const failing = runMain({ ...quiet, '.github/workflows/janitor.yml': ON(['pull_request_target']), '.github/issue-concierge/related-repos.md': FAILING_RELATED });
+  assert.equal(failing.code, 1, 'the real checks decide the exit code');
+  assert.match(failing.out, /::notice::\.github\/workflows\/janitor\.yml declares/);
+});
+
+test('the deployment check runs for the pull request that brings a workflow that declares the event: an update always touches the pin', () => {
+  const on = fs.readFileSync(new URL('../workflows/check-deployment.yml', import.meta.url), 'utf8').split('\njobs:')[0];
+  for (const watched of ["- '.github/issue-concierge.yml'", "- '.github/workflows/*.lock.yml'", "- '.github/workflows/*.md'"]) assert.ok(on.includes(watched), watched);
 });
