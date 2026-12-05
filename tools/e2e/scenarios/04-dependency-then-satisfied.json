@@ -33,7 +33,7 @@
       }
     },
     { "close": "completed", "issue": "dep" },
-    { "dispatch": { "workflow": "dependency-watch.yml", "inputs": { "issue_number": "{{issue.number}}" } } },
+    { "dispatch": { "workflow": "issue-concierge.yml", "inputs": { "handler": "dependency-watch", "issue_number": "{{issue.number}}" } } },
     {
       "wait": {
         "timeoutMinutes": 45,

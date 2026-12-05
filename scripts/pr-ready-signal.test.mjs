@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { entryText, handlerText, jobCondition } from '../tools/entry-workflow.mjs';
 import { decide, decideSweep, run, LABEL } from './pr-ready-signal.mjs';
 
 const pr = (extra = {}) => ({ number: 7, state: 'open', merged: false, user: { login: 'Copilot' }, labels: [], ...extra });
@@ -128,18 +129,19 @@ test('a numbered run on a missing or ineligible pull request adds nothing', asyn
 
 // ----------------------------------------------------------- the workflow
 
-const code = () => fs.readFileSync(new URL('../workflows/pr-ready-signal.yml', import.meta.url), 'utf8').replace(/^#.*$/gm, '');
+const code = () => handlerText('pr-ready-signal').replace(/^\s*#.*$/gm, '');
 
-test('the workflow sweeps every 15 minutes and keeps the human and manual triggers', () => {
-  const y = code();
-  assert.match(y, /schedule:\s*\n\s*- cron: "\*\/15 \* \* \* \*"/);
-  assert.match(y, /pull_request_target:\s*\n\s*types: \[ready_for_review\]/);
-  assert.match(y, /workflow_dispatch:/);
-  assert.match(y, /pr_number:[\s\S]*?required: false/); // empty means sweep
+test('the job sweeps every 15 minutes and keeps the human and manual triggers', () => {
+  const term = jobCondition('pr-ready-signal').split(') && ')[0];
+  assert.match(term, /github\.event_name == 'schedule' && github\.event\.schedule == '\*\/15 \* \* \* \*'/);
+  assert.match(term, /github\.event_name == 'pull_request_target' && github\.event\.action == 'ready_for_review'/);
+  assert.match(term, /github\.event_name == 'workflow_dispatch' && inputs\.handler == 'pr-ready-signal'/);
+  assert.doesNotMatch(term, /inputs\.pr_number/, 'empty means sweep, so a number is never needed');
+  assert.match(entryText(), /pr_number:\n(?: {8}.*\n)*? {8}required: false/);
 });
 
 test('the dead and approval-gated triggers are gone', () => {
-  const y = code();
+  const y = entryText().replace(/^\s*#.*$/gm, '');
   assert.equal(/workflow_run:/.test(y), false);
   assert.equal(/review_requested/.test(y), false);
 });
