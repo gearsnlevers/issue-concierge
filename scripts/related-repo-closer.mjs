@@ -32,8 +32,8 @@
 // (scripts/resolution.mjs, record 0029). References like `#12` are qualified, because they name issues of this
 // repository and the original lives in another. Without a resolution the comments are the short ones.
 //
-// Install: copy workflows/related-repo-closer.yml to .github/workflows/related-repo-closer.yml and
-// scripts/related-repo-closer.mjs to .github/scripts/related-repo-closer.mjs. It imports
+// Install: the handler is the job `related-repo-closer` of workflows/issue-concierge.yml (installed once, as
+// .github/workflows/issue-concierge.yml); copy scripts/related-repo-closer.mjs to .github/scripts/related-repo-closer.mjs. It imports
 // dependency-watch.mjs, opt-out.mjs, reporter-notify.mjs (which imports janitor.mjs) and resolution.mjs, so install them too.
 // An issue that carries `no-auto-processing`, canonical or original, is left alone ("Opting an item out").
 import { execFileSync } from 'node:child_process';
