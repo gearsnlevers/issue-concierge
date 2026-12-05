@@ -70,3 +70,16 @@ Follow the `record-a-decision` skill. Copy `template.md` to `NNNN-short-title.md
 | 0041 | [A coding agent that did not start is reported, and only a maintainer starts it again](0041-a-coding-agent-that-did-not-start-is-reported-and-only-a-maintainer-starts-it-again.md) | accepted |
 | 0042 | [A plan that rests on a fact it could not confirm is held for a maintainer](0042-a-plan-that-rests-on-a-fact-it-could-not-confirm-is-held-for-a-maintainer.md) | accepted |
 | 0043 | [An item a person handles is never touched by the Concierge](0043-an-item-a-person-handles-is-never-touched-by-the-concierge.md) | accepted |
+| 0044 | [One entry workflow runs the plain handlers as jobs](0044-one-entry-workflow-runs-the-plain-handlers-as-jobs.md) | proposed |
+| 0045 | [A maintainer holds the levers of the pipeline](0045-a-maintainer-holds-the-levers-of-the-pipeline.md) | proposed |
+| 0046 | [Split repositories link issues and never transfer them](0046-split-repositories-link-issues-and-never-transfer-them.md) | proposed |
+| 0047 | [Both issues of a link carry a label](0047-both-issues-of-a-link-carry-a-label.md) | proposed |
+| 0048 | [The related-repo closer trusts the proof of the link, not the author of the issue](0048-the-related-repo-closer-trusts-the-proof-of-the-link-not-its-author.md) | proposed |
+| 0049 | [The reporter is told how an issue was resolved](0049-the-reporter-is-told-how-an-issue-was-resolved.md) | proposed |
+| 0050 | [A stalled issue is given the gate label again by code](0050-a-stalled-issue-is-given-the-gate-label-again-by-code.md) | proposed |
+| 0051 | [The work of a link is routed back by one explicit act](0051-the-work-of-a-link-is-routed-back-by-one-explicit-act.md) | proposed |
+| 0052 | [A fix that needs two repositories is split from its plan by a maintainer](0052-a-fix-that-needs-two-repositories-is-split-from-its-plan-by-a-maintainer.md) | proposed |
+| 0053 | [A maintainer decides by command, from the issue](0053-a-maintainer-decides-by-command-from-the-issue.md) | proposed |
+| 0054 | [The Concierge is paused by a repository variable](0054-the-concierge-is-paused-by-a-repository-variable.md) | proposed |
+| 0055 | [Each repository has a status view of its own, and it tells a reporter from a maintainer by role](0055-each-repository-has-a-status-view-of-its-own-and-it-names-the-reporter-by-role.md) | proposed |
+| 0056 | [A coding agent that did not start is reported, and only a maintainer starts it again](0056-a-coding-agent-that-did-not-start-is-reported-and-only-a-maintainer-starts-it-again.md) | proposed |
