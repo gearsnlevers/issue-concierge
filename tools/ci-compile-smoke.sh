@@ -92,6 +92,12 @@ if ! grep -q 'Do not build on a guess' "$tmp/.github/workflows/pr-worker.lock.ym
   echo "::error::pr-worker lost the instruction not to build on a guess in its compiled lock (decision 0042)"
   exit 1
 fi
+# PR triage replaces its comment instead of adding a second one (docs/multi-phase-design.md, "When triage cannot read the
+# diff"). The option travels only in the safe-output configuration, so read the compiled lock: it must survive compilation.
+if ! grep -q 'replace_older_comments\\":true' "$tmp/.github/workflows/pr-triage.lock.yml"; then
+  echo "::error::pr-triage lost replace-older-comments in its compiled lock: a second triage run would add a second comment"
+  exit 1
+fi
 # What a release contains is decided by git, not by the release notes (frodo-lib#762, docs/multi-phase-design.md,
 # "Which fixes a release contains"): the closer's deterministic step must survive compilation, or the notes decide again.
 if ! grep -q "id: included_fixes" "$tmp/.github/workflows/release-closer.lock.yml"; then

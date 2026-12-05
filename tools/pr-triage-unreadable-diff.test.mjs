@@ -6,8 +6,10 @@ import fs from 'node:fs';
 // list or its diff. Five triage comments of 2026-11-07 to 2026-11-11 said so in a sentence and still ended with
 // "Resolution: ok" and "no violations found" (issue #90): the verdict read like a check of the change and was a check
 // of the description. The prompt now has a section for that case, with no value to hide behind: the three advisory
-// lines say "not assessed". What the prompt says is pinned here. The access itself (reading an agent's diff) is not
-// changed: that is a separate decision for a maintainer.
+// lines say "not assessed". On the same pull requests the triage ran twice (the label comes back when the draft is
+// marked ready) and left two comments, the first one stale; the comment is now replaced. What the prompt says and the
+// frontmatter option are pinned here, the option in the compiled lock by tools/ci-compile-smoke.sh. The access itself
+// (reading an agent's diff) is not changed here: that is a separate decision for a maintainer.
 
 const md = fs.readFileSync(new URL('../workflows/pr-triage.md', import.meta.url), 'utf8');
 const m = md.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/);
@@ -73,4 +75,13 @@ test('the labels stay and are called provisional, the next action is a maintaine
   assert.match(s, /Still apply the complexity and risk labels, and say in the comment that they are provisional because they come from the description, the size figures and whatever you could read, not from the change/);
   assert.match(s, /A maintainer reads the diff\.\*\* Make that the recommended next action, whatever the checks say/);
   assert.match(s, /so still emit `pr-triage-handoff`, as when a check is failing/);
+});
+
+test('PR triage replaces its comment instead of adding a second one, and still writes at most one', () => {
+  const block = frontmatter.match(/^  add-comment:\n((?:    .*\n?)+)/m)?.[1] ?? '';
+  assert.ok(block, 'add-comment block not found in the PR triage frontmatter');
+  assert.match(block, /^    max: 1$/m);
+  assert.match(block, /^    replace-older-comments: true$/m);
+  // gh-aw refuses the two options together; hiding the old comment would leave it in the thread
+  assert.doesNotMatch(block, /hide-older-comments/);
 });

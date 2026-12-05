@@ -37,8 +37,11 @@ safe-outputs:
       - risk/high
       - pr-triage-handoff
     max: 3
+  # One comment per pull request: a second triage run (the pull request left draft, or a maintainer labelled it again)
+  # updates the comment the first run left instead of adding another, so the stale one cannot stay next to it.
   add-comment:
     max: 1
+    replace-older-comments: true
   threat-detection:
     enabled: true
     continue-on-error: false
