@@ -49,9 +49,18 @@ test('cancelled() is false unless the run was cancelled', () => {
 });
 
 test('a feature the evaluator does not know throws instead of guessing', () => {
-  assert.throws(() => evaluate("format('{0}', 1)", {}), /unsupported function/);
+  assert.throws(() => evaluate("join(github.event.issue.labels.*.name, ',')", {}), /unsupported function/);
   assert.throws(() => evaluate('a ?? b', {}));
   assert.throws(() => evaluate('(true', {}));
+});
+
+test('format() fills {0}, {1} and so on, reads null as empty, and a doubled brace is a brace', () => {
+  const ctx = { github: { run_id: 42, event: { issue: { number: 7 } } } };
+  assert.equal(evaluate("format('janitor-{0}-{1}', github.event.issue.number, github.event.label.name)", ctx), 'janitor-7-');
+  assert.equal(evaluate("format('skipped-{0}', github.run_id)", ctx), 'skipped-42');
+  assert.equal(evaluate("format('{{{0}}}', 1)", {}), '{1}');
+  assert.equal(evaluate("false && 'a' || format('b-{0}', true)", {}), 'b-true');
+  assert.throws(() => evaluate("format('{1}', 1)", {}), /no argument 1/);
 });
 
 test('the extraction helpers read single-line and folded conditions of the real workflows', () => {
