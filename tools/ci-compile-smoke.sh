@@ -178,15 +178,29 @@ if (JSON.stringify(labels) !== JSON.stringify(["plan-approval-required", "origin
 }
 # Prompt rendering (docs/multi-phase-design.md, "Plan comment identity"): gh-aw removes HTML comments when it
 # renders a prompt, so the text plan triage must find has to be plain text. The compiled lock does not hold the
-# prompt: it imports the .md at run time, so the prompt is the source minus its HTML comments. If a future gh-aw
-# inlines the prompt, look in the lock instead.
+# prompt: it names the .md and gh-aw reads that file at run time, so the prompt is the source minus its HTML
+# comments. The lock names the file in one of two forms. Before gh-aw v1.2 it is a
+# `{{#runtime-import .github/workflows/<name>.md}}` line; from v1.2 it is an `author_file` item in the
+# GH_AW_PROMPT_CONFIG of the "Create prompt" step. If it names the file in neither form (a gh-aw that inlines the
+# prompt, as `inlined-imports` does), look in the lock instead.
+has_author_file() {
+  node -e '
+const fs = require("fs");
+const line = fs.readFileSync(process.argv[1], "utf8").split("\n").find((l) => /^\s*GH_AW_PROMPT_CONFIG: /.test(l));
+if (!line) process.exit(1);
+const cfg = JSON.parse(JSON.parse(line.slice(line.indexOf(": ") + 2).trim()));
+process.exit((cfg.items || []).some((item) => item.author_file === process.argv[2]) ? 0 : 1);
+' "$1" "$2"
+}
 marker='gh-aw-workflow-call-id: owner/repo/plan-worker'
 for name in plan-triage plan-worker; do
   lock="$tmp/.github/workflows/$name.lock.yml"
-  if grep -q "{{#runtime-import .github/workflows/$name.md}}" "$lock"; then
+  if grep -q "{{#runtime-import .github/workflows/$name.md}}" "$lock" || has_author_file "$lock" ".github/workflows/$name.md"; then
     prompt="$tmp/.github/workflows/$name.md"
+    where="in its source"
   else
     prompt="$lock"
+    where="in the lock, which names the prompt file neither as a runtime-import nor as an author_file"
   fi
   # The rendered text goes to a file first, not into a pipe: `grep -q` stops at the first match, and with pipefail
   # a perl that is still writing the rest of a prompt of more than one buffer is killed by SIGPIPE (status 141), which
@@ -194,7 +208,7 @@ for name in plan-triage plan-worker; do
   rendered="$tmp/$name.rendered-prompt"
   perl -0pe 's/<!--.*?-->//gs' "$prompt" > "$rendered"
   if ! grep -qF "$marker" "$rendered"; then
-    echo "::error::the rendered $name prompt does not contain '$marker' (an HTML comment is removed by gh-aw)"
+    echo "::error::the rendered $name prompt does not contain '$marker' (an HTML comment is removed by gh-aw; looked $where)"
     exit 1
   fi
 done
