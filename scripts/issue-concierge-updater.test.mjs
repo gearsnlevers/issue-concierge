@@ -818,17 +818,14 @@ test('a file the reader cannot read is named in the pull request, and the update
   assert.match(h.calls.prs[0].body, /The triggers of these files could not be read, so they may declare it too:\n\n- `\.github\/workflows\/odd\.yml`/);
 });
 
-test('the real release: the policy section names the four files that declare the event, from the files and the manifest alone', async () => {
+test('the real release: the policy section names the two files that declare the event, from the files and the manifest alone', async () => {
   const root = fileURLToPath(new URL('..', import.meta.url));
   const manifest = buildManifest({ root, version: '0.0.0-test' });
   const contents = new Map(manifest.files.filter((f) => f.dest).map((f) => [f.path, fs.readFileSync(path.join(root, f.path))]));
   const desired = buildDesired({ manifest, contents, related: null });
   assert.deepEqual(pullRequestTargetFiles(desired), {
     files: [
-      '.github/workflows/dependency-watch.yml',
       '.github/workflows/issue-concierge.yml',
-      '.github/workflows/janitor.yml',
-      '.github/workflows/pr-ready-signal.yml',
       '.github/workflows/pr-triage.lock.yml',
     ],
     unreadable: [],

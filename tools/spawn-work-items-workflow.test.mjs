@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { entryJob, entryText, fieldOf, scalarOf, groupOf, mapOf, handlerText, jobCondition } from './entry-workflow.mjs';
 
 // Work in more than one repository (docs/multi-phase-design.md, decision 0032): the plain workflow, the script that does
 // the one thing it may do, the three prompts that make the plan the place where a split is proposed, and where it is
@@ -27,29 +28,32 @@ const section = (text, heading) => {
   const next = rest.search(/\n#{1,3} /);
   return rest.slice(0, next < 0 ? undefined : next);
 };
-const yml = read('workflows/spawn-work-items.yml');
+const yml = handlerText('spawn-work-items');
 const code = yml.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
 const script = read('scripts/spawn-work-items.mjs');
 const design = flat(read('docs/multi-phase-design.md'));
 const deployment = flat(read('docs/deployment.md'));
 
 test('workflow: started by hand and by nothing else, for one issue, with a dry run', () => {
-  assert.match(code, /^name: "Issue Concierge 2d ▸ Spawn Work Items"$/m);
-  assert.match(code, /^on:\n {2}workflow_dispatch:\n {4}inputs:\n {6}issue_number:\n(?: {8}.*\n)*? {8}required: true\n/m);
-  assert.match(code, / {6}dry_run:\n(?: {8}.*\n)*? {8}type: boolean\n {8}default: false\n/);
-  const triggers = code.match(/^on:\n((?: {2,}.*\n|\n)+)/m)[1];
-  assert.doesNotMatch(triggers, /^ {2}(issues|issue_comment|schedule|pull_request|push):/m, 'splitting a fix is a maintainer\'s act (record 0005)');
+  const job = entryJob('spawn-work-items');
+  assert.equal(scalarOf(fieldOf(job, 'name')), '"Spawn Work Items"');
+  assert.equal(jobCondition('spawn-work-items'), "(github.event_name == 'workflow_dispatch' && inputs.handler == 'spawn-work-items' && inputs.issue_number != '')");
+  const on = entryText().match(/^on:\n((?: {2,}.*\n|\n)+)/m)[1];
+  assert.match(on, / {6}dry_run:\n(?: {8}.*\n)*? {8}type: boolean\n {8}default: false\n/);
+  assert.doesNotMatch(jobCondition('spawn-work-items'), /issues|issue_comment|schedule|pull_request|push/, 'splitting a fix is a maintainer\'s act (record 0005)');
 });
 
 test('workflow: no LLM; the workflow token comments here, the signal token gates, the generated token creates there', () => {
+  const job = entryJob('spawn-work-items');
   assert.doesNotMatch(code, /copilot|gh-aw|engine:/i);
-  assert.match(code, /^permissions:\n {2}contents: read\n {2}issues: write$/m);
+  assert.equal(fieldOf(job, 'permissions').lines.join('\n'), '    permissions:\n      contents: read\n      issues: write');
   assert.match(code, /SIGNAL_TOKEN: \$\{\{ secrets\.SIGNAL_TOKEN \}\}/);
   assert.equal((code.match(/secrets\./g) || []).length, 1, 'the only secret named in the source is the signal token');
   assert.equal((yml.match(/# concierge:cross-repo-env/g) ?? []).length, 1, 'one marker, in the step environment');
   assert.doesNotMatch(code, /CROSS_REPO(_TOKEN)?:/, 'the generated lines are not in the source');
   assert.match(yml, /GH_TOKEN: \$\{\{ github\.token \}\}\n(?: {10}.*\n)*? {10}# concierge:cross-repo-env\n {8}run:/);
-  assert.match(code, /^concurrency:\n {2}group: spawn-work-items-\$\{\{ inputs\.issue_number \}\}\n {2}cancel-in-progress: false$/m);
+  assert.match(groupOf(job), /&& format\('spawn-work-items-\{0\}', inputs\.issue_number\)\s*\|\| format\('spawn-work-items-skipped-\{0\}', github\.run_id\)/);
+  assert.equal(mapOf(fieldOf(job, 'concurrency'))['cancel-in-progress'], 'false');
   assert.match(code, /run: node \.github\/scripts\/spawn-work-items\.mjs \$\(\[ "\$DRY_RUN" = "true" \] && echo --dry-run\)/);
 });
 
@@ -95,23 +99,27 @@ test('issue worker: it keeps an issue that needs both repositories, and never ro
 
 test('installed by the updater and documented where an operator looks', () => {
   const aw = read('aw.yml');
-  assert.match(aw, /^ {2}- workflows\/spawn-work-items\.yml$/m);
+  assert.match(aw, /^ {2}- workflows\/issue-concierge\.yml$/m);
+  assert.doesNotMatch(aw, /^ {2}- workflows\/spawn-work-items\.yml$/m, 'the handler is a job, not a file');
   assert.match(aw, /^ {2}- scripts\/spawn-work-items\.mjs$/m);
-  assert.match(read('README.md'), /spawn-work-items\.yml/);
   assert.match(read('README.md'), /spawn-work-items\.mjs/);
   assert.match(deployment, /### Spawn work items/);
-  assert.match(deployment, /\| `workflows\/spawn-work-items\.yml` \| `\.github\/workflows\/spawn-work-items\.yml` \|/);
+  assert.match(deployment, /\| `workflows\/issue-concierge\.yml` \| `\.github\/workflows\/issue-concierge\.yml` \(the job `spawn-work-items`; the file is installed once for every handler\) \|/);
   assert.match(deployment, /\| `scripts\/spawn-work-items\.mjs` \| `\.github\/scripts\/spawn-work-items\.mjs` \|/);
   assert.match(deployment, /\[ \] Spawn work items installed where there is a `related-repos\.md`/);
-  assert.match(design, /\| `Issue Concierge 2d ▸ Spawn Work Items` \|/);
+  assert.match(design, /\| `spawn-work-items` \| by hand, for an issue whose plan lists work in the related repository \|/);
   assert.match(design, /## Work in more than one repository/);
   assert.match(design, /\*\*Intake does not split\.\*\*/);
 });
 
-test('decision 0032 records it and the index lists it', () => {
-  const record = read('docs/decisions/0032-a-fix-that-needs-two-repositories-is-split-from-its-plan-by-a-maintainer.md');
-  assert.match(record, /^ {2}- workflows\/spawn-work-items\.yml$/m);
+test('decision 0052 records it, in place of 0032, and the index lists both', () => {
+  const record = read('docs/decisions/0052-a-fix-that-needs-two-repositories-is-split-from-its-plan-by-a-maintainer.md');
+  assert.match(record, /^ {2}- workflows\/issue-concierge\.yml$/m);
+  assert.match(record, /^supersedes:\n {2}- 0032$/m);
   assert.match(record, /The issue worker never splits an issue\./);
   assert.match(record, /Releasing the first part and bumping the pin stay with a maintainer or Dependabot/);
-  assert.match(read('docs/decisions/README.md'), /\| 0032 \| \[A fix that needs two repositories is split from its plan by a maintainer\]\(0032-a-fix-that-needs-two-repositories-is-split-from-its-plan-by-a-maintainer\.md\) \|/);
+  assert.match(read('docs/decisions/0032-a-fix-that-needs-two-repositories-is-split-from-its-plan-by-a-maintainer.md'), /^status: (accepted|superseded by 0052)$/m);
+  const index = read('docs/decisions/README.md');
+  assert.match(index, /\| 0032 \| \[A fix that needs two repositories is split from its plan by a maintainer\]\(0032-a-fix-that-needs-two-repositories-is-split-from-its-plan-by-a-maintainer\.md\) \| (accepted|superseded by 0052) \|/);
+  assert.match(index, /\| 0052 \| \[A fix that needs two repositories is split from its plan by a maintainer\]\(0052-a-fix-that-needs-two-repositories-is-split-from-its-plan-by-a-maintainer\.md\) \| (proposed|accepted) \|/);
 });

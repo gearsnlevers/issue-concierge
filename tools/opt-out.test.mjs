@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { holds, frontmatterIf, jobIf, stepIf, read } from './workflow-condition.mjs';
+import { holds as holdsOf, frontmatterIf, stepIf, read } from './workflow-condition.mjs';
+import { HANDLERS, entryJobs, handlerText, jobCondition, jobTerm, startContext } from './entry-workflow.mjs';
 import { LABEL_OPT_OUT } from '../scripts/opt-out.mjs';
 import fs from 'node:fs';
 
@@ -49,7 +50,10 @@ function guarded(condition, base, what) {
 }
 
 const md = (name) => read(`workflows/${name}.md`);
-const yml = (name) => read(`workflows/${name}.yml`);
+/** A job of the entry workflow: its condition (the start term first), and the context completed with what the term reads. */
+const entry = (id) => ({ condition: jobCondition(id), context: (ctx) => startContext(id, ctx) });
+/** Evaluates a condition for an event; the condition of a job of the entry gets the input `handler` and the schedule string it needs. */
+const holds = (cond, ctx) => (typeof cond === 'string' ? holdsOf(cond, ctx) : holdsOf(cond.condition, cond.context(ctx)));
 
 test('the label is the same string in the script module, requirements.json, the docs and the record', () => {
   assert.equal(LABEL_OPT_OUT, 'no-auto-processing');
@@ -123,7 +127,7 @@ test('PR triage: a labelled pull request starts nothing, one without the label s
 });
 
 test('Waiting for Release: a labelled issue that a pull request closed starts no job (it is a plain workflow now)', () => {
-  const cond = jobIf(yml('waiting-for-release'), 'resolution');
+  const cond = entry('waiting-for-release');
   guarded(cond, issueEvent({ action: 'closed', state: 'closed' }), 'a close');
   assert.equal(holds(cond, issueEvent({ action: 'closed', state: 'closed', author: 'Bot' })), false, 'what it already skipped: a bot-written issue');
   assert.equal(holds(cond, dispatched), true, 'a manual run is the explicit act of a person');
@@ -133,7 +137,7 @@ test('Waiting for Release: a labelled issue that a pull request closed starts no
 // ------------------------------------------------------------------ plain workflows
 
 test('janitor: events for a labelled issue or pull request start no job; the sweep and a dispatch still do', () => {
-  const cond = jobIf(yml('janitor'), 'clean');
+  const cond = entry('janitor');
   guarded(cond, issueEvent({ action: 'closed', state: 'closed' }), 'an issue closes');
   guarded(cond, issueEvent({ action: 'assigned' }), 'an issue is assigned');
   guarded(cond, issueEvent({ action: 'labeled', label: 'plan-worker-ready' }), 'a gate label on an issue');
@@ -146,7 +150,7 @@ test('janitor: events for a labelled issue or pull request start no job; the swe
 });
 
 test('reporter notify: a labelled linked issue is not notified about', () => {
-  const cond = jobIf(yml('reporter-notify'), 'notify');
+  const cond = entry('reporter-notify');
   const base = issueEvent({ action: 'opened' });
   base.github.event.issue.body = 'Reported from owner/repo#1';
   guarded(cond, base, 'opened');
@@ -157,21 +161,21 @@ test('reporter notify: a labelled linked issue is not notified about', () => {
 });
 
 test('plan approval resume: removing the hold from a labelled issue hands nothing on', () => {
-  const cond = jobIf(yml('plan-approval-resume'), 'resume');
+  const cond = entry('plan-approval-resume');
   guarded(cond, issueEvent({ action: 'unlabeled', label: 'plan-approval-required' }), 'plan-approval-required removed');
   assert.equal(holds(cond, issueEvent({ action: 'unlabeled', label: 'needs-info' })), false, 'another label, as before');
   assert.equal(holds(cond, dispatched), true);
 });
 
 test('related-repo closer: a labelled canonical issue closes nothing', () => {
-  const cond = jobIf(yml('related-repo-closer'), 'close-original');
+  const cond = entry('related-repo-closer');
   guarded(cond, issueEvent({ action: 'closed', state: 'closed', labels: ['original-in-related-repo'] }), 'the canonical issue closes');
   assert.equal(holds(cond, issueEvent({ action: 'closed', state: 'closed' })), false, 'without the link label, as before');
   assert.equal(holds(cond, dispatched), true);
 });
 
 test('dependency watcher: the label event of a labelled issue starts nothing; a close, the schedule and a dispatch still evaluate the others', () => {
-  const cond = jobIf(yml('dependency-watch'), 'watch');
+  const cond = entry('dependency-watch');
   guarded(cond, issueEvent({ action: 'labeled', label: 'dependency-required' }), 'dependency-required added');
   assert.equal(holds(cond, issueEvent({ action: 'labeled', label: 'bug' })), false);
   // a closed issue only starts the run that re-checks the issues that wait; the script skips the labelled ones
@@ -180,7 +184,7 @@ test('dependency watcher: the label event of a labelled issue starts nothing; a 
 });
 
 test('PR ready signal: a labelled pull request is not signalled; the sweep and a dispatch still run', () => {
-  const cond = jobIf(yml('pr-ready-signal'), 'signal');
+  const cond = entry('pr-ready-signal');
   guarded(cond, prEvent({ action: 'ready_for_review' }), 'ready for review');
   assert.equal(holds(cond, scheduled), true);
   assert.equal(holds(cond, dispatched), true);
@@ -243,7 +247,7 @@ test('the compile smoke reads the guard in the compiled activation condition, an
 });
 
 test('janitor assigned job: starts when a person is assigned to an open issue, and for nothing else', () => {
-  const cond = jobIf(yml('janitor'), 'assigned');
+  const cond = entry('janitor-assigned');
   guarded(cond, issueEvent({ action: 'assigned', assignees: [USER] }), 'a person is assigned');
   assert.equal(holds(cond, issueEvent({ action: 'assigned', assignees: [USER, USER] })), true, 'two people');
   assert.equal(holds(cond, issueEvent({ action: 'assigned', assignees: [USER, BOT] })), false, 'a person and the agent: the co-assignee case');
@@ -264,21 +268,28 @@ test('janitor assigned job: starts when a person is assigned to an open issue, a
 
 // ------------------------------------------------------------------ nothing is left out
 
-test('every workflow that acts on an issue or pull request checks the label', () => {
+test('every workflow and every handler that acts on an issue or pull request checks the label', () => {
   // the two that do not act on an item: the deployment check and the updater
   const exempt = new Set(['check-deployment.yml', 'issue-concierge-updater.yml']);
   const files = fs.readdirSync(new URL('../workflows/', import.meta.url)).filter((f) => /\.(md|yml)$/.test(f));
-  assert.ok(files.length >= 16, 'expected every workflow');
+  assert.ok(files.length >= 10, 'expected every workflow');
   for (const f of files) {
-    if (exempt.has(f)) continue;
+    if (exempt.has(f) || f === 'issue-concierge.yml') continue;
     assert.ok(read(`workflows/${f}`).includes(`'${LABEL_OPT_OUT}'`) || read(`workflows/${f}`).includes(`"${LABEL_OPT_OUT}"`), `${f} must check ${LABEL_OPT_OUT}: a new workflow cannot opt out of the rule`);
+  }
+  // a handler is judged by itself, not by the file it shares: each of the thirteen names the label in its jobs, as its workflow did
+  assert.equal(HANDLERS.length, 13);
+  for (const handler of HANDLERS) {
+    assert.ok(handlerText(handler).includes(`'${LABEL_OPT_OUT}'`) || handlerText(handler).includes(`"${LABEL_OPT_OUT}"`), `the handler ${handler} must check ${LABEL_OPT_OUT}: a new handler cannot opt out of the rule`);
   }
 });
 
 test('only the issue worker and the plan approval resume start on a label being removed', () => {
-  const files = fs.readdirSync(new URL('../workflows/', import.meta.url)).filter((f) => /\.(md|yml)$/.test(f));
+  const files = fs.readdirSync(new URL('../workflows/', import.meta.url)).filter((f) => /\.(md|yml)$/.test(f) && f !== 'issue-concierge.yml');
   const listeners = files.filter((f) => /^\s+types:.*\bunlabeled\b/m.test(read(`workflows/${f}`))).sort();
-  assert.deepEqual(listeners, ['issue-concierge.yml', 'issue-worker.md', 'plan-approval-resume.yml']);
+  assert.deepEqual(listeners, ['issue-worker.md']);
+  // in the entry the event is declared once for every job, so the jobs are judged by their start terms
+  assert.deepEqual(entryJobs().map((j) => j.id).filter((id) => /unlabeled/.test(jobTerm(id))), ['plan-approval-resume']);
 });
 
 // ------------------------------------------------------------------ the release closer's code step

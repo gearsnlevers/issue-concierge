@@ -10,7 +10,7 @@
 // of the jobs of the entry. A run by hand of a handler is selected inside the entry by `inputs.handler`; every other file is addressed by its own stem.
 import fs from 'node:fs';
 import { holds, frontmatterIf, read } from './workflow-condition.mjs';
-import { ENTRY_FILE, HANDLERS, tableNameOfJob } from './entry-workflow.mjs';
+import { ENTRY_FILE, tableNameOfJob } from './entry-workflow.mjs';
 
 /** The repository id every fixture runs in: a pull request from this repository has it as the id of its head repository. */
 export const REPOSITORY_ID = 7;
@@ -32,11 +32,6 @@ const flow = (s) => s.replace(/^\[|\]$/g, '').split(',').map((x) => unquote(x.tr
 
 /** Every file of workflows/, sorted. */
 export const workflowFiles = () => fs.readdirSync(new URL('../workflows/', import.meta.url)).filter((f) => /\.(md|yml)$/.test(f)).sort();
-/**
- * The files the table evaluates. While the 13 former handler files are still there (they go in the commit after the records are accepted), they are
- * left out: the entry workflow is what the table pins, and tools/entry-workflow.test.mjs compares each of its jobs with the file it replaces.
- */
-export const tableFiles = () => workflowFiles().filter((f) => !HANDLERS.includes(f.replace(/\.yml$/, '')));
 /** `janitor` for `janitor.yml`, and `issue-concierge` for the entry workflow. */
 export const stem = (file) => file.replace(/\.(md|yml)$/, '');
 /** A gh-aw definition has the frontmatter and the prompt; a plain workflow is a YAML file. */
@@ -265,7 +260,7 @@ const CONDITION_ALWAYS_RUNS = /\b(?:cancelled|always)\(\)/;
  */
 export function plainStarts(fixture, defaults) {
   const started = [];
-  for (const file of tableFiles().filter((f) => !isAgent(f))) {
+  for (const file of workflowFiles().filter((f) => !isAgent(f))) {
     const text = read(`workflows/${file}`);
     if (!onMatches(triggersOf(text), fixture)) continue;
     // a run by hand is addressed to one workflow; the entry workflow reads `inputs.handler` in the condition of each of its jobs
@@ -291,7 +286,7 @@ export function plainStarts(fixture, defaults) {
  */
 export function agentStarts(fixture, defaults) {
   const started = [];
-  for (const file of tableFiles().filter(isAgent)) {
+  for (const file of workflowFiles().filter(isAgent)) {
     const text = read(`workflows/${file}`);
     if (!onMatches(triggersOf(text), fixture)) continue;
     if (fixture.event === 'workflow_dispatch' && fixture.handler !== stem(file)) continue;

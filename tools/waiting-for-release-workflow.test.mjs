@@ -2,8 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { plainComment, resolutionComment } from '../scripts/resolution.mjs';
+import { entryJob, entryText, fieldOf, scalarOf, groupOf, mapOf, handlerText, jobCondition } from './entry-workflow.mjs';
 
-// Waiting for Release is a plain workflow with a script, not a gh-aw definition and not a model run (record 0029).
+// Waiting for Release is a plain handler (a job of the entry workflow) with a script, not a gh-aw definition and not a model run (record 0049).
 // Two incidents shaped it. On frodo-cli#923 (2026-10-24) a maintainer closed an issue by hand as already fixed and the model
 // gate started, made twelve calls about nothing and was cut off by the engine's rate limit; the gate had to
 // spend a pre-activation step on stopping itself. And on every issue a pull request closed, the model wrote one fixed
@@ -14,37 +15,42 @@ import { plainComment, resolutionComment } from '../scripts/resolution.mjs';
 const REPO = new URL('..', import.meta.url);
 const read = (p) => fs.readFileSync(new URL(p, REPO), 'utf8');
 const exists = (p) => fs.existsSync(new URL(p, REPO));
-const workflow = read('workflows/waiting-for-release.yml');
+const workflow = handlerText('waiting-for-release');
+const job = entryJob('waiting-for-release');
 const manifest = read('aw.yml');
 const flat = (s) => s.replace(/\s+/g, ' ');
 
 test('it is a plain workflow: no gh-aw definition, no engine, no model', () => {
   assert.equal(exists('workflows/waiting-for-release.md'), false, 'the model-based gate is gone');
   assert.doesNotMatch(workflow, /^engine:|^safe-outputs:|^tools:|max-ai-credits|copilot|pre_activation/m);
-  assert.match(workflow, /^# Waiting for Release\. Plain GitHub Actions, no LLM\./);
+  assert.match(workflow, /^ {2}# Waiting for Release\. Plain GitHub Actions, no LLM\./m);
 });
 
 test('it starts on a closed issue, or by hand for one issue with an optional dry run', () => {
-  assert.match(workflow, /^on:\n {2}issues:\n {4}types: \[closed\]\n {2}workflow_dispatch:\n {4}inputs:\n {6}issue_number:\n(?: {8}.*\n)*? {8}required: true\n/m);
-  assert.match(workflow, / {6}dry_run:\n(?: {8}.*\n)*? {8}type: boolean\n {8}default: false\n/);
-  assert.match(workflow, /^name: "Issue Concierge 4c ▸ Waiting for Release"$/m, 'the marker is on the workflows that can be run by hand, and the code keeps its place');
+  const term = jobCondition('waiting-for-release').split(') && ')[0];
+  assert.match(term, /github\.event_name == 'issues' && github\.event\.action == 'closed'/);
+  assert.match(term, /github\.event_name == 'workflow_dispatch' && inputs\.handler == 'waiting-for-release' && inputs\.issue_number != ''/);
+  assert.match(entryText(), /^ {6}dry_run:\n(?: {8}.*\n)*? {8}type: boolean\n {8}default: false\n/m);
+  assert.equal(scalarOf(fieldOf(job, 'name')), '"Waiting for Release"', 'the job has the title of its handler, with no code');
 });
 
 test('the workflow token may write labels and comments, read pull requests and releases, and nothing more', () => {
-  assert.match(workflow, /^permissions:\n {2}contents: read\n {2}issues: write\n {2}pull-requests: read\n\n/m);
-  assert.deepEqual([...workflow.matchAll(/^ {2}([a-z-]+): write$/gm)].map((m) => m[1]), ['issues'], 'only issues are written');
+  const permissions = fieldOf(job, 'permissions').lines.filter((l) => !/^\s*#/.test(l)).join('\n');
+  assert.equal(permissions, '    permissions:\n      contents: read\n      issues: write\n      pull-requests: read');
+  assert.deepEqual([...permissions.matchAll(/^ {6}([a-z-]+): write$/gm)].map((m) => m[1]), ['issues'], 'only issues are written');
   assert.doesNotMatch(workflow, /secrets\./, 'it needs no secret: nothing it writes starts another workflow');
 });
 
 test('an issue a bot opened and an issue that opts out start nothing; a manual run always starts', () => {
-  const condition = workflow.match(/^ {4}if: (.*)$/m)?.[1] ?? '';
+  const condition = jobCondition('waiting-for-release');
   assert.match(condition, /github\.event_name == 'workflow_dispatch'/);
   assert.match(condition, /github\.event\.issue\.user\.type != 'Bot'/);
   assert.match(condition, /!contains\(github\.event\.issue\.labels\.\*\.name, 'no-auto-processing'\)/);
 });
 
 test('one run per issue at a time, and a run is never cancelled half way through its writes', () => {
-  assert.match(workflow, /^concurrency:\n {2}group: waiting-for-release-\$\{\{ github\.event\.issue\.number \|\| inputs\.issue_number \}\}\n {2}cancel-in-progress: false$/m);
+  assert.match(groupOf(job), /&& format\('waiting-for-release-\{0\}', github\.event\.issue\.number \|\| inputs\.issue_number\)\s*\|\| format\('waiting-for-release-skipped-\{0\}', github\.run_id\)/);
+  assert.equal(mapOf(fieldOf(job, 'concurrency'))['cancel-in-progress'], 'false');
 });
 
 test('it runs the installed script, and a dry run is passed on', () => {
@@ -53,18 +59,19 @@ test('it runs the installed script, and a dry run is passed on', () => {
   assert.match(workflow, /GH_TOKEN: \$\{\{ github\.token \}\}/);
 });
 
-test('the checkout is pinned like the other plain workflows', () => {
-  const pinned = (file) => read(file).match(/uses: (actions\/checkout@[0-9a-f]{40}) # v[\d.]+/)?.[1];
-  assert.ok(pinned('workflows/waiting-for-release.yml'));
-  assert.equal(pinned('workflows/waiting-for-release.yml'), pinned('workflows/related-repo-closer.yml'));
+test('the checkout is pinned like the other plain handlers', () => {
+  const pinned = (text) => [...text.matchAll(/uses: (actions\/checkout@[0-9a-f]{40}) # v[\d.]+/g)].map((m) => m[1]);
+  assert.equal(pinned(workflow).length, 1);
+  assert.deepEqual(pinned(handlerText('related-repo-closer')), pinned(workflow));
+  assert.deepEqual([...new Set(pinned(entryText()))], pinned(workflow), 'one pin for every job of the entry');
 });
 
-test('the workflow, its script and everything the script imports are installed together', () => {
+test('the entry workflow, the script of the handler and everything the script imports are installed together', () => {
   const script = read('scripts/resolution.mjs');
-  for (const f of ['workflows/waiting-for-release.yml', 'scripts/resolution.mjs']) {
+  for (const f of ['workflows/issue-concierge.yml', 'scripts/resolution.mjs']) {
     assert.match(manifest, new RegExp(`^  - ${f.replace(/[.]/g, '\\.')}$`, 'm'), `${f} is not in aw.yml`);
   }
-  assert.doesNotMatch(manifest, /waiting-for-release\.md/);
+  assert.doesNotMatch(manifest, /waiting-for-release\.(md|yml)/);
   for (const [, dep] of script.matchAll(/from '\.\/([\w-]+\.mjs)'/g)) {
     assert.match(manifest, new RegExp(`^  - scripts/${dep.replace(/[.]/g, '\\.')}$`, 'm'), `${dep} is imported by the script but not installed`);
   }
@@ -95,9 +102,9 @@ test('the release closer reads the line this workflow writes, and only when the 
   assert.match(closer, /comment\.user\?\.login !== 'github-actions\[bot\]'/);
 });
 
-test('no gh-aw gate of the pipeline is named Waiting for Release any more, and the docs say who writes the comment', () => {
+test('no gh-aw gate of the pipeline is named Waiting for Release, and the docs say who writes the comment', () => {
   const design = read('docs/multi-phase-design.md');
-  assert.match(design, /`Issue Concierge 4c ▸ Waiting for Release`/);
-  assert.doesNotMatch(design, /`Issue Concierge 4c Waiting for Release`/);
+  assert.match(design, /the `waiting-for-release` handler does/);
+  assert.doesNotMatch(design, /`Issue Concierge 4c (▸ )?Waiting for Release`/);
   assert.match(design, /## The resolution/);
 });

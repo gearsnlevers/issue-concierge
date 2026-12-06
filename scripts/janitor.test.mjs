@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { entryJob, entryJobs, entryText, fieldOf, groupOf, handlerText, jobCondition, mapOf } from '../tools/entry-workflow.mjs';
 import {
   staleLabels,
   isCodingAgent,
@@ -260,34 +261,37 @@ test('one failed removal does not stop the others, and the run still fails', asy
 
 // -------------------------------------------------------- the workflow file
 
-test('the workflow starts for exactly the label events the script cares about', () => {
-  const yml = fs.readFileSync(new URL('../workflows/janitor.yml', import.meta.url), 'utf8');
-  const m = yml.match(/fromJSON\('(\[.*?\])'\)/);
-  assert.ok(m, 'label list not found in workflows/janitor.yml');
-  assert.deepEqual(JSON.parse(m[1]).sort(), [...TRIGGER_LABELS].sort());
+const jobCode = (id) => entryJob(id).lines.filter((l) => !/^\s*#/.test(l)).join('\n');
+
+test('the janitor job starts for exactly the label events the script cares about', () => {
+  const lists = [...jobCondition('janitor').matchAll(/fromJSON\('(\[.*?\])'\)/g)].map((m) => JSON.parse(m[1]));
+  const labels = lists.find((l) => l.includes('issue-worker-ready'));
+  assert.ok(labels, 'label list not found in the job `janitor` of workflows/issue-concierge.yml');
+  assert.deepEqual([...labels].sort(), [...TRIGGER_LABELS].sort());
 });
 
 // frodo-lib#783: a maintainer who unassigns the coding agent ends the failed start it was labelled for, and the janitor takes the
 // label away on that event instead of waiting for the sweep, which GitHub starts every few hours.
-test('the workflow starts when the coding agent is assigned or unassigned, and when an item closes', () => {
-  const yml = fs.readFileSync(new URL('../workflows/janitor.yml', import.meta.url), 'utf8');
-  assert.match(yml, /^  issues:\n    types: \[labeled, assigned, unassigned, closed\]$/m);
+test('the janitor job starts when the coding agent is assigned or unassigned, and when an item closes', () => {
+  const term = jobCondition('janitor').split(') && ')[0];
+  assert.match(term, /github\.event_name == 'issues' && contains\(fromJSON\('\["labeled","assigned","unassigned","closed"\]'\), github\.event\.action\)/);
 });
 
 test('every label event has its own concurrency group, so a skipped run cannot cancel the one that works', () => {
-  const yml = fs.readFileSync(new URL('../workflows/janitor.yml', import.meta.url), 'utf8');
-  const m = yml.match(/^concurrency:\n\s+group: (.+)\n\s+cancel-in-progress: (\w+)$/m);
-  assert.ok(m, 'concurrency block not found in workflows/janitor.yml');
-  assert.match(m[1], /github\.event\.label\.name/);
-  assert.match(m[1], /github\.event\.issue\.number \|\| github\.event\.pull_request\.number/);
-  assert.equal(m[2], 'false');
+  for (const id of ['janitor', 'janitor-held-runs', 'janitor-assigned']) {
+    const group = groupOf(entryJob(id));
+    assert.match(group, /github\.event\.label\.name/, id);
+    assert.match(group, /github\.event\.issue\.number \|\| github\.event\.pull_request\.number/, id);
+    assert.match(group, new RegExp(`format\\('${id}-skipped-\\{0\\}', github\\.run_id\\)`), `${id}: a job that does not start has a group of its own`);
+    assert.equal(mapOf(fieldOf(entryJob(id), 'concurrency'))['cancel-in-progress'], 'false', id);
+  }
+  assert.equal(new Set(['janitor', 'janitor-held-runs', 'janitor-assigned'].map((id) => groupOf(entryJob(id)).match(/format\('([a-z-]+)-\{0\}-\{1\}'/)[1])).size, 3, 'a group for each job: they run side by side');
 });
 
-test('the workflow needs no secret and only the permissions it uses', () => {
-  const yml = fs.readFileSync(new URL('../workflows/janitor.yml', import.meta.url), 'utf8');
-  assert.equal(/secrets\./.test(yml.replace(/^#.*$/gm, '')), false);
-  assert.match(yml, /issues: write/);
-  assert.match(yml, /pull-requests: write/);
+test('the handler needs no secret and only the permissions it uses', () => {
+  assert.equal(/secrets\./.test(handlerText('janitor').replace(/^\s*#.*$/gm, '')), false);
+  assert.match(jobCode('janitor'), /issues: write/);
+  assert.match(jobCode('janitor'), /pull-requests: write/);
 });
 
 // ---------------------------------------------------------------- held runs
@@ -456,28 +460,26 @@ test('the disposable workflows are the Issue Worker lock file gh-aw generates an
 });
 
 test('the sweep is its own job: only it has actions: write, and it follows the label job', () => {
-  const yml = fs.readFileSync(new URL('../workflows/janitor.yml', import.meta.url), 'utf8');
-  const code = yml.replace(/^\s*#.*$/gm, '');
-  const clean = code.indexOf('\n  clean:');
-  const sweep = code.indexOf('\n  held-runs:');
-  assert.ok(clean > 0 && sweep > clean, 'the held-runs job must follow the clean job');
-  assert.equal(/actions:/.test(code.slice(0, clean)), false, 'workflow-level permissions must not include actions');
-  assert.equal(/actions: write/.test(code.slice(clean, sweep)), false, 'the label job must not get actions: write');
-  const job = code.slice(sweep);
-  assert.match(job, /needs: clean/);
+  const ids = entryJobs().map((j) => j.id);
+  assert.ok(ids.indexOf('janitor') >= 0 && ids.indexOf('janitor-held-runs') === ids.indexOf('janitor') + 1, 'the held-runs job must follow the label job');
+  assert.equal(entryText().split(/^jobs:/m)[0].match(/^permissions: \{\}$/m) !== null, true, 'workflow-level permissions grant nothing');
+  assert.equal(/actions: write/.test(jobCode('janitor')), false, 'the label job must not get actions: write');
+  assert.equal(/actions: write/.test(jobCode('janitor-assigned')), false, 'the assigned job must not get actions: write');
+  const job = jobCode('janitor-held-runs');
+  assert.match(job, /needs: janitor\n/);
   const perms = job.match(/permissions:\n((?:\s{6}[\w-]+: \w+\n)+)/);
   assert.ok(perms, 'the held-runs job must declare its permissions');
   assert.deepEqual(perms[1].trim().split('\n').map((l) => l.trim()).sort(), ['actions: write', 'contents: read', 'pull-requests: read']);
-  assert.equal(/pull-requests: (read|write)/.test(code.slice(clean, sweep)), false, 'the label job inherits the workflow-level token and declares no job permissions');
+  assert.match(jobCode('janitor'), /permissions:\n {6}contents: read\n {6}issues: write\n {6}pull-requests: write\n/, 'the label job declares the permissions its workflow had');
   assert.match(job, /node \.github\/scripts\/janitor\.mjs --held-runs/);
 });
 
 test('the sweep starts when the label job did, except for issue events', () => {
-  const yml = fs.readFileSync(new URL('../workflows/janitor.yml', import.meta.url), 'utf8');
-  const job = yml.slice(yml.indexOf('\n  held-runs:')).replace(/^\s*#.*$/gm, '');
+  const job = jobCondition('janitor-held-runs');
   assert.match(job, /!cancelled\(\)/);
-  assert.match(job, /needs\.clean\.result != 'skipped'/);
+  assert.match(job, /needs\.janitor\.result != 'skipped'/);
   assert.match(job, /github\.event_name != 'issues'/);
+  assert.equal(jobCondition('janitor-held-runs').split(') && ')[0], jobCondition('janitor').split(') && ')[0], 'the same start term: when the label job is skipped for the event, so is the sweep');
 });
 
 test('--held-runs lists held runs from the API and deletes only the disposable ones (gh stubbed)', () => {

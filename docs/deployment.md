@@ -320,6 +320,14 @@ Store it as an organization secret named `SIGNAL_TOKEN`, visible to the reposito
 
 After the secret exists, remove and re-add the handoff label (or re-run the worker) so the next gate starts.
 
+## The entry workflow
+
+The plain handlers, which need no model, are jobs of one workflow: `workflows/issue-concierge.yml` in this repository, `.github/workflows/issue-concierge.yml` in a deployment ([record 0044](decisions/0044-one-entry-workflow-runs-the-plain-handlers-as-jobs.md)). Install it once. The sections below say, for each handler, which job it is, which scripts it runs and what it needs; the file holds them all, and the updater installs it. Do not copy a handler out of it: a job keeps the `if:` of its handler, with the term that says which events start it, and the file is meant to be taken whole.
+
+- **Run one by hand:** `gh workflow run issue-concierge.yml -f handler=<handler>`, with `-f issue_number=<n>`, `-f pr_number=<n>`, `-f include_closed=true` or `-f dry_run=true` for the handlers that read them. The input `handler` is required. A handler whose workflow used to require `issue_number` still needs it (its job does not start without it), and a handler that had no `dry_run` does not start when `dry_run` is set.
+- **Permissions:** the workflow grants nothing, and each job lists the permissions its handler needs. The secrets are the same as before: `SIGNAL_TOKEN`, and the token of a related repository where `related-repos.md` names one.
+- **A repository that has the earlier files:** the release that introduced the entry workflow removed the thirteen plain workflow files (`dependency-watch.yml`, `reporter-notify.yml`, `stalled-issue-sweep.yml`, `plan-approval-resume.yml`, `spawn-work-items.yml`, `pr-ready-signal.yml`, `agent-start-watch.yml`, `janitor.yml`, `related-repo-closer.yml`, `waiting-for-release.yml`, `route-back.yml`, `status.yml`, `commands.yml`). The updater deletes the ones it installed and adds the entry in the same pull request. Something of your own that names one of them (a command that runs `gh workflow run janitor.yml`, an Actions event policy that lists the path of a file, a script that reads one) must name `issue-concierge.yml` instead.
+
 ## Dependency watcher
 
 Issues can declare `Depends on: owner/repo#N`. Issue triage applies `dependency-required` and the issue waits. A plain GitHub Actions workflow, with no LLM, resolves the dependencies and resumes the issue. Rules and edge cases: [shared/dependencies.md](../shared/dependencies.md).
@@ -328,7 +336,7 @@ Install it in every deployment. Copy these files:
 
 | From this repository | To the consuming repository |
 |----------------------|-----------------------------|
-| `workflows/dependency-watch.yml` | `.github/workflows/dependency-watch.yml` |
+| `workflows/issue-concierge.yml` | `.github/workflows/issue-concierge.yml` (the job `dependency-watch`; the file is installed once for every handler) |
 | `scripts/dependency-watch.mjs` | `.github/scripts/dependency-watch.mjs` |
 | `scripts/opt-out.mjs` | `.github/scripts/opt-out.mjs` (the one label check every script shares) |
 
@@ -342,7 +350,7 @@ When a maintainer removes `plan-approval-required` from an issue plan triage has
 
 | From this repository | To the consuming repository |
 |----------------------|-----------------------------|
-| `workflows/plan-approval-resume.yml` | `.github/workflows/plan-approval-resume.yml` |
+| `workflows/issue-concierge.yml` | `.github/workflows/issue-concierge.yml` (the job `plan-approval-resume`; the file is installed once for every handler) |
 | `scripts/plan-approval-resume.mjs` | `.github/scripts/plan-approval-resume.mjs` |
 
 ### Waiting for Release and the resolution
@@ -351,7 +359,7 @@ When an issue is closed because a pull request merged, a plain Actions workflow 
 
 | From this repository | To the consuming repository |
 |----------------------|-----------------------------|
-| `workflows/waiting-for-release.yml` | `.github/workflows/waiting-for-release.yml` |
+| `workflows/issue-concierge.yml` | `.github/workflows/issue-concierge.yml` (the job `waiting-for-release`; the file is installed once for every handler) |
 | `scripts/resolution.mjs` | `.github/scripts/resolution.mjs` |
 | `scripts/opt-out.mjs` | `.github/scripts/opt-out.mjs` |
 
@@ -365,7 +373,7 @@ When an issue was opened from another repository (a split-repo case, see below),
 
 | From this repository | To the consuming repository |
 |----------------------|-----------------------------|
-| `workflows/reporter-notify.yml` | `.github/workflows/reporter-notify.yml` |
+| `workflows/issue-concierge.yml` | `.github/workflows/issue-concierge.yml` (the job `reporter-notify`; the file is installed once for every handler) |
 | `scripts/reporter-notify.mjs` | `.github/scripts/reporter-notify.mjs` |
 
 It imports `janitor.mjs` and `opt-out.mjs`, so install those too. It needs no secret: it reads the original issue with the workflow token, so it works for public related repositories only (a private original is skipped). It runs when a linked issue (one with a `Reported from` line) is opened or gets `plan-approval-required`, `issue-worker-ready` or `needs-info`, or by hand for one issue. It waits a few seconds, at most four checks 15 seconds apart, for the original to confirm the link, because the issue worker labels the original just after it creates the linked issue. It does not run for issues that are not linked. The rules are in [multi-phase-design.md](multi-phase-design.md#split-repo-routing-linked-issues). To stop notifications for a pair of linked issues, remove `related-repo` from the original issue.
@@ -376,7 +384,7 @@ An issue the issue worker analysed can end up outside the pipeline: its run ende
 
 | From this repository | To the consuming repository |
 |----------------------|-----------------------------|
-| `workflows/stalled-issue-sweep.yml` | `.github/workflows/stalled-issue-sweep.yml` |
+| `workflows/issue-concierge.yml` | `.github/workflows/issue-concierge.yml` (the job `stalled-issue-sweep`; the file is installed once for every handler) |
 | `scripts/stalled-issue-sweep.mjs` | `.github/scripts/stalled-issue-sweep.mjs` |
 
 It imports `janitor.mjs` and `opt-out.mjs`, so install those too. It needs `SIGNAL_TOKEN` (Issues: Read and write), because a label added with the workflow token starts no workflow, and it reads pull requests with the workflow token. It leaves alone issues without an analysis of this repository's issue worker, issues that show any progress past issue triage (the hold `plan-approval-required` does not count), originals marked `related-repo`, issues an open pull request closes, bot-authored issues and issues that carry `no-auto-processing`; it waits until the last sign of life is older than a run of issue triage can take, and it stops after a bounded number of re-entries. It never lifts a hold, never comments and never starts the issue worker. Run it by hand with `issue_number` for one issue, and with `dry_run` to see what it would do. The rules are in [multi-phase-design.md](multi-phase-design.md#stalled-issues).
@@ -387,7 +395,7 @@ When the fix of a linked issue belongs in the repository of the original after a
 
 | From this repository | To the consuming repository |
 |----------------------|-----------------------------|
-| `workflows/route-back.yml` | `.github/workflows/route-back.yml` |
+| `workflows/issue-concierge.yml` | `.github/workflows/issue-concierge.yml` (the job `route-back`; the file is installed once for every handler) |
 | `scripts/route-back.mjs` | `.github/scripts/route-back.mjs` |
 
 It imports `related-repo-closer.mjs` (and what that imports), so install those too. It needs the secret `related-repos.md` names for the related repository, with Issues: Read and write there, like the closer: the updater writes `CROSS_REPO` and `CROSS_REPO_TOKEN` into the `# concierge:cross-repo-env` marker, and an empty token stops the run before anything is written. It writes to the canonical issue with the workflow token (`issues: write`). Run it from Actions with the canonical issue's number (`issue_number`), and with `dry_run` first to see what it would do. It refuses an issue that is not open, does not carry `original-in-related-repo`, or whose original is not confirmed, closed or opted out: remove `no-auto-processing` from the original yourself first, which hands it to the issue worker. Running it again finishes a run that stopped half way. The rules are in [multi-phase-design.md](multi-phase-design.md#routing-back).
@@ -398,7 +406,7 @@ When a plan says that the fix needs a change in this repository and in the relat
 
 | From this repository | To the consuming repository |
 |----------------------|-----------------------------|
-| `workflows/spawn-work-items.yml` | `.github/workflows/spawn-work-items.yml` |
+| `workflows/issue-concierge.yml` | `.github/workflows/issue-concierge.yml` (the job `spawn-work-items`; the file is installed once for every handler) |
 | `scripts/spawn-work-items.mjs` | `.github/scripts/spawn-work-items.mjs` |
 
 It imports `related-repo-closer.mjs` (and what that imports), so install those too. It needs `SIGNAL_TOKEN` (the label that gates the issue must start the dependency watcher) and the secret `related-repos.md` names for the related repository, with Issues: Read and write there: the updater writes `CROSS_REPO` and `CROSS_REPO_TOKEN` into the `# concierge:cross-repo-env` marker. It supports one related repository and creates nothing for any other. Run it from Actions with the number of the issue that holds the plan (`issue_number`), and with `dry_run` first. It stops for a plan with a malformed line, two lines for one repository, or a repository other than the related one, and for an issue that carries `no-auto-processing`, is a pointer (`related-repo`) or is itself a work item. Running it again finishes a run that stopped half way. The rules are in [multi-phase-design.md](multi-phase-design.md#work-in-more-than-one-repository).
@@ -409,7 +417,7 @@ The coding agent cannot add labels, so a plain Actions workflow (no LLM) adds `p
 
 | From this repository | To the consuming repository |
 |----------------------|-----------------------------|
-| `workflows/pr-ready-signal.yml` | `.github/workflows/pr-ready-signal.yml` |
+| `workflows/issue-concierge.yml` | `.github/workflows/issue-concierge.yml` (the job `pr-ready-signal`; the file is installed once for every handler) |
 | `scripts/pr-ready-signal.mjs` | `.github/scripts/pr-ready-signal.mjs` |
 
 It imports `janitor.mjs` and `opt-out.mjs`, so install those too. The triggers and what each one means are in [multi-phase-design.md](multi-phase-design.md#3-pr-gate). To signal a pull request by hand, run the workflow with its number.
@@ -420,10 +428,10 @@ The coding agent can fail to start after GitHub accepted the assignment. It then
 
 | From this repository | To the consuming repository |
 |----------------------|-----------------------------|
-| `workflows/agent-start-watch.yml` | `.github/workflows/agent-start-watch.yml` |
+| `workflows/issue-concierge.yml` | `.github/workflows/issue-concierge.yml` (the job `agent-start-watch`; the file is installed once for every handler) |
 | `scripts/agent-start-watch.mjs` | `.github/scripts/agent-start-watch.mjs` |
 
-It imports `janitor.mjs`, `opt-out.mjs`, `plan-approval-resume.mjs` and `issue-concierge-state.mjs`, so install those too. It needs `SIGNAL_TOKEN` (Issues: Read and write), because a label added with the workflow token starts no workflow and the status issue and the options comment start on this label. The design and the reason are in [multi-phase-design.md](multi-phase-design.md#when-the-coding-agent-does-not-start). To check an issue by hand, run **Agent Start Watch** from the Actions tab with its number: it looks at the latest comment of the coding agent, and ignores it when the agent was assigned again after it (a maintainer started it again, and it works without a word). `/retry` closes the agent's empty draft pull request with `SIGNAL_TOKEN` (Pull requests: Read and write) and the `delete-branches` job of `commands.yml` deletes its `copilot/` branch; both need nothing new.
+It imports `janitor.mjs`, `opt-out.mjs`, `plan-approval-resume.mjs` and `issue-concierge-state.mjs`, so install those too. It needs `SIGNAL_TOKEN` (Issues: Read and write), because a label added with the workflow token starts no workflow and the status issue and the options comment start on this label. The design and the reason are in [multi-phase-design.md](multi-phase-design.md#when-the-coding-agent-does-not-start). To check an issue by hand, run **Agent Start Watch** from the Actions tab with its number: it looks at the latest comment of the coding agent, and ignores it when the agent was assigned again after it (a maintainer started it again, and it works without a word). `/retry` closes the agent's empty draft pull request with `SIGNAL_TOKEN` (Pull requests: Read and write) and the job `commands-delete-branches` deletes its `copilot/` branch; both need nothing new.
 
 ### Janitor
 
@@ -431,7 +439,7 @@ A plain Actions workflow (no LLM) keeps issues and pull requests showing where t
 
 | From this repository | To the consuming repository |
 |----------------------|-----------------------------|
-| `workflows/janitor.yml` | `.github/workflows/janitor.yml` |
+| `workflows/issue-concierge.yml` | `.github/workflows/issue-concierge.yml` (the job `janitor`; the file is installed once for every handler) |
 | `scripts/janitor.mjs` | `.github/scripts/janitor.mjs` |
 | `scripts/assigned.mjs` | `.github/scripts/assigned.mjs` (the `assigned` job) |
 
@@ -454,7 +462,7 @@ A plain Actions workflow (no LLM) keeps one pinned issue, "Issue Concierge statu
 
 | From this repository | To the consuming repository |
 |----------------------|-----------------------------|
-| `workflows/status.yml` | `.github/workflows/status.yml` |
+| `workflows/issue-concierge.yml` | `.github/workflows/issue-concierge.yml` (the job `status`; the file is installed once for every handler) |
 | `scripts/status-issue.mjs` | `.github/scripts/status-issue.mjs` |
 | `scripts/issue-concierge-settings.mjs` | `.github/scripts/issue-concierge-settings.mjs` |
 | `scripts/issue-concierge-state.mjs` | `.github/scripts/issue-concierge-state.mjs` |
@@ -469,7 +477,7 @@ A maintainer decides what becomes of an issue that waits for them by commenting 
 
 | From this repository | To the consuming repository |
 |----------------------|-----------------------------|
-| `workflows/commands.yml` | `.github/workflows/commands.yml` |
+| `workflows/issue-concierge.yml` | `.github/workflows/issue-concierge.yml` (the job `commands`; the file is installed once for every handler) |
 | `scripts/commands.mjs` | `.github/scripts/commands.mjs` |
 
 It imports `issue-concierge-settings.mjs`, `issue-concierge-state.mjs`, `plan-approval-resume.mjs`, `janitor.mjs` and `opt-out.mjs`, so install those too. It needs `SIGNAL_TOKEN` (Issues: Read and write): handing an issue on and closing it must start the next gate, which a change made with the workflow token does not. Comments, reactions and label removals use the workflow token (`Issues: write`).
@@ -486,10 +494,10 @@ While it is set, no gate, sweep, closer or notifier touches an issue or a pull r
 
 ## Deployment check
 
-`check-deployment` catches the configuration mistakes that otherwise surface as a failed run weeks later. It reads the compiled `.lock.yml` of the issue worker and the text of the related-repo closer's workflow (what actually runs) and compares them with `.github/issue-concierge/related-repos.md`. For every related repository that names a `secret`, it requires that:
+`check-deployment` catches the configuration mistakes that otherwise surface as a failed run weeks later. It reads the compiled `.lock.yml` of the issue worker and the text of the entry workflow (what actually runs) and compares them with `.github/issue-concierge/related-repos.md`. For every related repository that names a `secret`, it requires that:
 
 - `issue-worker` has `create-issue` enabled with `allowed-repos` containing the repository and `github-token` set to that secret;
-- `related-repo-closer.yml` has `CROSS_REPO` set to the repository and `CROSS_REPO_TOKEN` set to that secret (the updater writes both).
+- `issue-concierge.yml` has `CROSS_REPO` set to the repository and `CROSS_REPO_TOKEN` set to that secret, in the jobs that write there (the updater writes both).
 
 It reports a warning for a related repository without a secret, or for an allowed repository that `related-repos.md` does not list. It warns, and never fails, about an issue template or form in `.github/ISSUE_TEMPLATE/` with `assignees:`, because an issue assigned to a person is kept out of the Concierge. It also prints notices, never failures, when the repository has neither `AGENTS.md` nor `.github/copilot-instructions.md` (see "Repository guidance" above) and when it has neither a `docs/decisions/` nor a `decisions/` folder (see "Decision records" above). It runs on pull requests that touch the workflows or the files of `.github/issue-concierge/`, and on demand. It prints a notice, never a warning or a failure, for the workflow files in `.github/workflows/` that declare `pull_request_target` (the `.lock.yml` of a definition, not its `.md`), because a public repository needs an Actions event policy for that event ([Actions event policy for public repositories](#actions-event-policy-for-public-repositories)). It has no network and no token, so it cannot see whether the repository is public or has the policy, and the notice says "if". It appears on every run of the check: every pull request that touches the paths the workflow lists (an update pull request always does) and every run by hand, in a private repository too. It also lists, as a notice, the files that are still in the old folder `.github/agentic-workflows/`, and warns about a file that is in both folders (the old one is ignored); neither fails the check in the 2.x releases. Install it in every deployment, even those without related repositories (it then passes immediately). Copy three files:
 
@@ -656,7 +664,7 @@ These can be applied with classic branch protection or with a ruleset. Required 
 
 ### Actions event policy for public repositories
 
-**What GitHub does.** GitHub's documentation says it adds a default Actions event policy that blocks the `pull_request_target` event in a public repository that has no applicable policy of its own, and that it enforces the default from 2 December 2026 ([Securely using `pull_request_target`](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target)). The same page says a private or internal repository is not affected. Four files of the Concierge declare the event: `dependency-watch.yml`, `janitor.yml`, `pr-ready-signal.yml` and `pr-triage.md`, which is compiled to `pr-triage.lock.yml`. In a public repository without a policy, a run that this event would start does not start. PR triage has no other trigger, so a pull request that carries `pr-worker-ready` is never triaged. The other three have more triggers (a schedule, issue events) and lose only what the pull request event did: waking the watcher when a pull request merges, tidying labels when a pull request is labelled or closed, and signalling a draft that was taken out of draft.
+**What GitHub does.** GitHub's documentation says it adds a default Actions event policy that blocks the `pull_request_target` event in a public repository that has no applicable policy of its own, and that it enforces the default from 2 December 2026 ([Securely using `pull_request_target`](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target)). The same page says a private or internal repository is not affected. Two files of the Concierge declare the event: `issue-concierge.yml`, the entry workflow, and `pr-triage.md`, which is compiled to `pr-triage.lock.yml`. (The dependency watch, the janitor and the PR ready signal declared it as files of their own before they became jobs of the entry workflow; a policy that names those paths names files an update deletes.) In a public repository without a policy, a run that this event would start does not start. PR triage has no other trigger, so a pull request that carries `pr-worker-ready` is never triaged. The entry workflow has more triggers (a schedule, issue events) and loses only what the pull request event did: waking the watcher when a pull request merges, tidying labels when a pull request is labelled or closed, and signalling a draft that was taken out of draft.
 
 **How you recognise it.** The run ends `startup_failure`: it has no jobs, no log and no check run, and its page shows one annotation, "GitHub restricts `pull_request_target` on public repositories by default. To allow the event trigger, configure an Actions policy." A run that ended this way cannot be re-run; a new event starts a new run. `gh run list -R OWNER/REPO --event pull_request_target -L 10 --json workflowName,conclusion,createdAt` shows `startup_failure`. A pull request that carries `pr-worker-ready` gets no triage comment. The status issue counts such runs in its Health section, and `check-deployment` prints a notice. `startup_failure` has other causes too (an error in a workflow file, say): the annotation names the policy when the policy is the cause.
 
@@ -671,10 +679,7 @@ These can be applied with classic branch protection or with a ruleset. Required 
   "conditions": {
     "workflow_path": {
       "include": [
-        ".github/workflows/dependency-watch.yml",
         ".github/workflows/issue-concierge.yml",
-        ".github/workflows/janitor.yml",
-        ".github/workflows/pr-ready-signal.yml",
         ".github/workflows/pr-triage.lock.yml"
       ],
       "exclude": []
@@ -708,7 +713,7 @@ gh api -X POST -H "X-GitHub-Api-Version: 2026-03-10" -H "Accept: application/vnd
 gh api -H "X-GitHub-Api-Version: 2026-03-10" "repos/OWNER/REPO/actions/policies?has_parents=true"
 ```
 
-**The pitfall: list every event.** A policy that lists events blocks every event it does not list, for the workflows it targets. These four files also start for `issues`, `push`, `release`, `schedule` and `workflow_dispatch`, so a policy that lists `pull_request_target` alone would stop all of those. The list above is the whole list of the 36 events of GitHub's REST reference (API version 2026-03-10), which is the simplest safe choice. A shorter list is right only while it holds every event the named files use, and a later release may use another one.
+**The pitfall: list every event.** A policy that lists events blocks every event it does not list, for the workflows it targets. These two files also start for `issue_comment`, `issues`, `push`, `release`, `schedule` and `workflow_dispatch`, so a policy that lists `pull_request_target` alone would stop all of those. The list above is the whole list of the 36 events of GitHub's REST reference (API version 2026-03-10), which is the simplest safe choice. A shorter list is right only while it holds every event the named files use, and a later release may use another one.
 
 **Check that it worked.** The runs that had already ended `startup_failure` stay as they are, so a new event is needed: close a pull request you do not need (closing starts the janitor and the dependency watcher), then list the runs of that event:
 
@@ -726,9 +731,9 @@ gh run list -R OWNER/REPO --event pull_request_target -L 10 --json workflowName,
 
 **What was measured and what is not confirmed.**
 
-- Measured on 2026-12-02 and 2026-12-03, in three public repositories that run the Concierge: the runs of these four workflows ended `startup_failure` from the evening of 2026-12-02, with the annotation above and no jobs. GitHub's page, read on 2026-12-03, still says the default "currently runs in evaluate mode"; the runs were blocked anyway.
+- Measured on 2026-12-02 and 2026-12-03, in three public repositories that run the Concierge: the runs of the four workflows of that release (the three plain ones that were files of their own, and PR triage) ended `startup_failure` from the evening of 2026-12-02, with the annotation above and no jobs. GitHub's page, read on 2026-12-03, still says the default "currently runs in evaluate mode"; the runs were blocked anyway.
 - Observed in one repository, not confirmed: after a policy that named only two other workflows (those of Record Keeper), the runs of the four workflows ended `success`, `skipped` or `action_required` again. That suggests the default block no longer applies to a repository's other workflows once the repository has any active event policy. GitHub's page says only "applicable" policy and does not say which. If it holds, the policy also lifts the block for your own `pull_request_target` workflows that it does not name: look at them. Name the paths above in the policy anyway.
-- Not confirmed: that a policy naming exactly these four files lets them start (the policy in the observation named other files), and that the notice, the line of the status issue and the text of the update pull request lead a maintainer to this section: none has been seen in a deployment yet.
+- Not confirmed: that a policy naming exactly these two files lets them start (the policy in the observation named other files), and that the notice, the line of the status issue and the text of the update pull request lead a maintainer to this section: none has been seen in a deployment yet.
 
 ## 6. Enable auto-merge (optional)
 
@@ -812,26 +817,27 @@ Nothing here is required: the Concierge reads the old names as well as the new o
 - [ ] Issues enabled
 - [ ] The tokens in [Tokens](#tokens) created and stored as secrets
 - [ ] `COPILOT_GITHUB_TOKEN` set (org secret for orgs, repo secret for user repos) or org Copilot billing enabled
-- [ ] Workflow `.md` files added (and, if split-repo routing is used, `related-repo-closer.yml` and its script, see above)
+- [ ] Workflow `.md` files added (and, if split-repo routing is used, the job `related-repo-closer` and its script, see above)
 - [ ] Optional `.github/issue-concierge/` config files added only if needed; none left in the old folder `.github/agentic-workflows/` (the update moves them, and Check Deployment lists what is left)
 - [ ] Issue template present (or optional completeness override)
 - [ ] `gh aw compile` run and lock files committed
 - [ ] All recommended labels created (including `related-repo`, `original-in-related-repo`, `no-auto-processing`, `dependency-required`, `dependency-satisfied`)
 - [ ] Issues from before the adoption labelled `no-auto-processing` (see "Keeping an item out of the Concierge")
-- [ ] Dependency watcher installed (`dependency-watch.yml` and `dependency-watch.mjs`)
-- [ ] Waiting for Release installed (`waiting-for-release.yml` and `resolution.mjs`; the updater does it)
+- [ ] The entry workflow `issue-concierge.yml` installed once (the updater does it), and none of the files of the plain workflows it replaced left in `.github/workflows/`
+- [ ] Dependency watcher installed (the job `dependency-watch` and `dependency-watch.mjs`)
+- [ ] Waiting for Release installed (the job `waiting-for-release` and `resolution.mjs`; the updater does it)
 - [ ] Deployment check installed (`check-deployment.yml` and `check-deployment.mjs`) and passing; for each related repository the secret exists and its token has Issues: Read and write on that repository
-- [ ] Plan approval resume installed (`plan-approval-resume.yml` and `plan-approval-resume.mjs`)
-- [ ] Reporter notify installed where there is a `related-repos.md` (`reporter-notify.yml` and `reporter-notify.mjs`)
-- [ ] Route back installed where there is a `related-repos.md` (`route-back.yml` and `route-back.mjs`; the updater does it and writes the token of the related repository)
-- [ ] Spawn work items installed where there is a `related-repos.md` (`spawn-work-items.yml` and `spawn-work-items.mjs`; needs `SIGNAL_TOKEN`; the updater does it and writes the token of the related repository)
-- [ ] Stalled issue sweep installed (`stalled-issue-sweep.yml` and `stalled-issue-sweep.mjs`; needs `SIGNAL_TOKEN`; the updater does it)
-- [ ] Janitor installed (`janitor.yml` and `janitor.mjs`)
+- [ ] Plan approval resume installed (the job `plan-approval-resume` and `plan-approval-resume.mjs`)
+- [ ] Reporter notify installed where there is a `related-repos.md` (the job `reporter-notify` and `reporter-notify.mjs`)
+- [ ] Route back installed where there is a `related-repos.md` (the job `route-back` and `route-back.mjs`; the updater does it and writes the token of the related repository)
+- [ ] Spawn work items installed where there is a `related-repos.md` (the job `spawn-work-items` and `spawn-work-items.mjs`; needs `SIGNAL_TOKEN`; the updater does it and writes the token of the related repository)
+- [ ] Stalled issue sweep installed (the job `stalled-issue-sweep` and `stalled-issue-sweep.mjs`; needs `SIGNAL_TOKEN`; the updater does it)
+- [ ] Janitor installed (the jobs `janitor`, `janitor-held-runs` and `janitor-assigned`, and `janitor.mjs`)
 - [ ] Pause tried: with the repository variable `ISSUE_CONCIERGE_PAUSED` set to `true`, a new comment starts no gate (the runs are skipped), the status issue shows the banner after its next run, and deleting the variable ends it
-- [ ] Commands installed (`commands.yml` and `commands.mjs`; needs `SIGNAL_TOKEN`; the updater does it); on an issue that carries `needs-decision` the last comment is the options comment, and `/accept` from a collaborator with the role hands the issue to the plan worker
-- [ ] Status issue installed (`status.yml`, `status-issue.mjs`, `issue-concierge-settings.mjs` and `issue-concierge-state.mjs`; the updater does it); after the first run the "Issue Concierge status" issue exists, is pinned, and its counts match the open issues
-- [ ] PR ready signal installed (`pr-ready-signal.yml` and `pr-ready-signal.mjs`; needs `SIGNAL_TOKEN`)
-- [ ] Agent start watch installed (`agent-start-watch.yml` and `agent-start-watch.mjs`; needs `SIGNAL_TOKEN`; the updater does it); on an issue the coding agent reported it could not start on, the label `agent-start-failed` appears, the status issue lists it under "Needs you", and `/retry` closes the empty draft pull request and hands the issue on (not seen live yet)
+- [ ] Commands installed (the jobs `commands` and `commands-delete-branches`, and `commands.mjs`; needs `SIGNAL_TOKEN`; the updater does it); on an issue that carries `needs-decision` the last comment is the options comment, and `/accept` from a collaborator with the role hands the issue to the plan worker
+- [ ] Status issue installed (the job `status`, `status-issue.mjs`, `issue-concierge-settings.mjs` and `issue-concierge-state.mjs`; the updater does it); after the first run the "Issue Concierge status" issue exists, is pinned, and its counts match the open issues
+- [ ] PR ready signal installed (the job `pr-ready-signal` and `pr-ready-signal.mjs`; needs `SIGNAL_TOKEN`)
+- [ ] Agent start watch installed (the job `agent-start-watch` and `agent-start-watch.mjs`; needs `SIGNAL_TOKEN`; the updater does it); on an issue the coding agent reported it could not start on, the label `agent-start-failed` appears, the status issue lists it under "Needs you", and `/retry` closes the empty draft pull request and hands the issue on (not seen live yet)
 - [ ] Branch protection / ruleset configured (require PR, status checks, no force-push)
 - [ ] A public repository has an Actions event policy that allows `pull_request_target` for the Concierge's workflow files ([Actions event policy for public repositories](#actions-event-policy-for-public-repositories)), and `gh run list --event pull_request_target` shows no `startup_failure`
 - [ ] Auto-merge enabled (if low/low unattended merge is desired)

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { read, holds, frontmatterIf } from './workflow-condition.mjs';
 import {
-  tableFiles, stem, isAgent, triggersOf, triggerKeys, fixtureKeys, onMatches, globMatches, jobsOf, readsOutput, jobName, contextOf, plainStarts, agentStarts,
+  workflowFiles, stem, isAgent, triggersOf, triggerKeys, fixtureKeys, onMatches, globMatches, jobsOf, readsOutput, jobName, contextOf, plainStarts, agentStarts,
 } from './workflow-starts.mjs';
 import { PAUSE_VARIABLES } from '../scripts/issue-concierge-state.mjs';
 import { ENTRY_FILE, HANDLERS, JOB_ID_OF, beforeTexts, inputsOf } from './entry-workflow.mjs';
@@ -47,7 +47,7 @@ const ASSIGNEE_GROUP = 'the assignee rule (record 0043)';
 /** Jobs whose `if:` reads the output of the job they need: no fixture can set it, so they are not in any set. */
 const UNEVALUABLE = ['commands/delete-branches'];
 
-const files = tableFiles();
+const files = workflowFiles();
 const plain = files.filter((f) => !isAgent(f));
 const agents = files.filter(isAgent);
 const jobsByFile = Object.fromEntries(plain.map((f) => [f, jobsOf(read(`workflows/${f}`))]));

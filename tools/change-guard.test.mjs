@@ -153,7 +153,7 @@ test('the label exists with a short description and a colour of its own, and the
   assert.ok(TRIAGE_OUTCOMES.includes('needs-decision'));
   assert.ok(OPEN_WORK_STATE.includes('needs-decision'));
   assert.ok(TRIGGER_LABELS.includes('needs-decision'));
-  assert.match(read('workflows/janitor.yml'), /"scope-review","needs-decision","out-of-scope"/);
+  assert.match(read('workflows/issue-concierge.yml'), /"scope-review","needs-decision","out-of-scope"/, 'the janitor job lists the label');
 });
 
 test('every label that issue triage can apply exists in requirements.json', () => {

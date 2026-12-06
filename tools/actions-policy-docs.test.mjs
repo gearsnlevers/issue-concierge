@@ -53,12 +53,9 @@ test('the policy names exactly the files of this release that declare pull_reque
   assert.deepEqual(unreadable, [], 'every delivered workflow can be read');
   assert.deepEqual(policy.conditions.workflow_path.include, files);
   assert.deepEqual(files, [
-    '.github/workflows/dependency-watch.yml',
     '.github/workflows/issue-concierge.yml',
-    '.github/workflows/janitor.yml',
-    '.github/workflows/pr-ready-signal.yml',
     '.github/workflows/pr-triage.lock.yml',
-  ], 'a definition is named by its compiled lock file, which is the file that runs');
+  ], 'the entry workflow holds the three handlers that declared the event as files of their own; a definition is named by its compiled lock file, which is the file that runs');
   assert.deepEqual(policy.conditions.workflow_path.exclude, [], 'the REST reference requires both keys');
   assert.equal(policy.enforcement, 'active');
 });

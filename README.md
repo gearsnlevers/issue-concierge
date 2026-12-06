@@ -86,7 +86,7 @@ See `docs/multi-phase-design.md` for the full model.
 | Plan | `plan-worker` | `plan-worker-ready` | `plan-triage` | `plan-triage-handoff` |
 | PR | `pr-worker` | `pr-worker-ready` | `pr-triage` | `pr-triage-handoff` |
 
-The workflows are named `Issue Concierge <code> [▸ ]<Name>` so they sort in the order they run and show which ones can be started by hand (`▸`); see [docs/multi-phase-design.md](docs/multi-phase-design.md#workflow-names).
+The plain handlers (no model) are jobs of one workflow, `Issue Concierge` (`workflows/issue-concierge.yml`); start one by hand with `gh workflow run issue-concierge.yml -f handler=<handler>`. The workflows that stay files of their own are named `Issue Concierge <code> [▸ ]<Name>` so they sort in the order they run and show which ones can be started by hand (`▸`); see [docs/multi-phase-design.md](docs/multi-phase-design.md#workflow-names).
 
 Gate labels are signals, not history: when the next signal exists the earlier gate label is removed, so an issue shows where it is now, and when an issue closes the labels that describe open work go too (the janitor, plain Actions, no LLM). The janitor also deletes the held runs the coding agent leaves behind that approving cannot make useful (the `Issue Worker` run per comment, the `Dependabot Auto-Merge` run per push, and the runs of commits its pull request has moved past), so the one run left to approve is the pipeline run for the newest commit. See [docs/multi-phase-design.md](docs/multi-phase-design.md#label-lifecycle) for the full table.
 
@@ -210,31 +210,18 @@ Templates are in `shared/`. A repository can also supply an environment agent (s
 │   ├── multi-phase-design.md
 │   ├── releases.md
 │   └── updater.md
-├── workflows/               in the order they run; what each does: docs/flows.md
+├── workflows/               what each does: docs/flows.md
 │   ├── issue-worker.md
 │   ├── issue-triage.md
-│   ├── dependency-watch.yml
-│   ├── reporter-notify.yml
-│   ├── stalled-issue-sweep.yml
 │   ├── plan-worker.md
 │   ├── plan-triage.md
-│   ├── plan-approval-resume.yml
-│   ├── spawn-work-items.yml
 │   ├── pr-worker.md
-│   ├── pr-ready-signal.yml
-│   ├── agent-start-watch.yml
 │   ├── pr-triage.md
-│   ├── janitor.yml
-│   ├── related-repo-closer.yml
-│   ├── waiting-for-release.yml
-│   ├── issue-concierge.yml
 │   ├── release-closer.md
+│   ├── issue-concierge.yml  the entry workflow: the plain handlers, as jobs in the order they run
 │   ├── issue-concierge-updater.yml
-│   ├── check-deployment.yml
-│   ├── route-back.yml
-│   ├── status.yml
-│   └── commands.yml
-├── scripts/                 what the plain workflows run
+│   └── check-deployment.yml
+├── scripts/                 what the plain handlers run
 │   ├── agent-start-watch.mjs
 │   ├── assigned.mjs
 │   ├── check-deployment.mjs

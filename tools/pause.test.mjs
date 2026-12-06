@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { holds, frontmatterIf, jobIf, stepIf, read } from './workflow-condition.mjs';
+import { holds as holdsOf, frontmatterIf, stepIf, read } from './workflow-condition.mjs';
+import { ENTRY_FILE, entryJobs, handlerText, jobCondition, startContext } from './entry-workflow.mjs';
 import { PAUSE_VARIABLES, pausedBy } from '../scripts/issue-concierge-state.mjs';
 
 // The pause switch (docs/multi-phase-design.md, "The maintainer's view", decision 0037): while the repository variable
@@ -38,29 +39,32 @@ const COVERED = [
   { file: 'pr-triage.md', where: 'frontmatter', event: { name: 'pull_request', payload: { action: 'labeled', label: { name: 'pr-worker-ready' }, pull_request: { head: { repo: { id: 1 } }, labels: [] } } } },
   { file: 'release-closer.md', where: 'frontmatter', event: { name: 'release', payload: { action: 'published' } } },
   { file: 'release-closer.md', where: 'step:included_fixes', event: { name: 'release', payload: { action: 'published' } } },
-  { file: 'dependency-watch.yml', where: 'job:watch', event: { name: 'schedule' }, manual: true },
-  { file: 'janitor.yml', where: 'job:clean', event: issuesEvent('labeled', [], 'issue-worker-ready'), manual: true },
+  { file: ENTRY_FILE, where: 'job:dependency-watch', event: { name: 'schedule' }, manual: true },
+  { file: ENTRY_FILE, where: 'job:janitor', event: issuesEvent('labeled', [], 'issue-worker-ready'), manual: true },
   // The `assigned` job starts for an assignment only, so a dispatch starts nothing in it: it has the term, and is not in the manual list.
-  { file: 'janitor.yml', where: 'job:assigned', event: issuesEvent('assigned', [], 'x', { assignees: [{ login: 'maint', type: 'User' }] }) },
-  { file: 'janitor.yml', where: 'job:held-runs', event: { name: 'schedule' }, needs: { clean: { result: 'success' } }, manual: true },
-  { file: 'plan-approval-resume.yml', where: 'job:resume', event: issuesEvent('unlabeled', [], 'plan-approval-required'), manual: true },
-  { file: 'pr-ready-signal.yml', where: 'job:signal', event: { name: 'pull_request', payload: { pull_request: { labels: [] } } }, manual: true },
-  { file: 'agent-start-watch.yml', where: 'job:watch', event: { name: 'issue_comment', payload: { issue: issue(), comment: { user: { login: 'Copilot', type: 'Bot' }, body: 'The agent encountered an error and was unable to start working on this issue: x' } } }, manual: true },
-  { file: 'related-repo-closer.yml', where: 'job:close-original', event: issuesEvent('closed', ['original-in-related-repo']), manual: true },
-  { file: 'reporter-notify.yml', where: 'job:notify', event: issuesEvent('labeled', [], 'issue-worker-ready'), manual: true },
-  { file: 'waiting-for-release.yml', where: 'job:resolution', event: issuesEvent('closed'), manual: true },
-  { file: 'stalled-issue-sweep.yml', where: 'job:sweep', event: { name: 'schedule' }, manual: true },
+  { file: ENTRY_FILE, where: 'job:janitor-assigned', event: issuesEvent('assigned', [], 'x', { assignees: [{ login: 'maint', type: 'User' }] }) },
+  { file: ENTRY_FILE, where: 'job:janitor-held-runs', event: { name: 'schedule' }, needs: { janitor: { result: 'success' } }, manual: true },
+  { file: ENTRY_FILE, where: 'job:plan-approval-resume', event: issuesEvent('unlabeled', [], 'plan-approval-required'), manual: true },
+  { file: ENTRY_FILE, where: 'job:pr-ready-signal', event: { name: 'pull_request_target', payload: { action: 'ready_for_review', pull_request: { labels: [] } } }, manual: true },
+  { file: ENTRY_FILE, where: 'job:agent-start-watch', event: { name: 'issue_comment', payload: { action: 'created', issue: issue(), comment: { user: { login: 'Copilot', type: 'Bot' }, body: 'The agent encountered an error and was unable to start working on this issue: x' } } }, manual: true },
+  { file: ENTRY_FILE, where: 'job:related-repo-closer', event: issuesEvent('closed', ['original-in-related-repo']), manual: true },
+  { file: ENTRY_FILE, where: 'job:reporter-notify', event: issuesEvent('labeled', [], 'issue-worker-ready'), manual: true },
+  { file: ENTRY_FILE, where: 'job:waiting-for-release', event: issuesEvent('closed'), manual: true },
+  { file: ENTRY_FILE, where: 'job:stalled-issue-sweep', event: { name: 'schedule' }, manual: true },
 ];
 
 /** What is not paused, and why. */
 const EXEMPT = {
-  'issue-concierge.yml': 'the entry: its jobs are the handlers whose files are covered here while they exist, and the jobs are covered in their place when the files go',
-  'status.yml': 'the maintainer\'s view: it shows that the Concierge is paused',
-  'commands.yml': 'the maintainer\'s control: it refuses what would start a gate, and still declines and lists',
   'issue-concierge-updater.yml': 'it changes the Concierge\'s own files, not an issue or a pull request',
   'check-deployment.yml': 'it reads the repository\'s configuration, not an issue or a pull request',
-  'route-back.yml': 'started by hand only',
-  'spawn-work-items.yml': 'started by hand only',
+};
+/** The jobs of the entry that are not paused, and why. The other jobs of the entry are in the table above. */
+const EXEMPT_JOBS = {
+  status: 'the maintainer\'s view: it shows that the Concierge is paused',
+  commands: 'the maintainer\'s control: it refuses what would start a gate, and still declines and lists',
+  'commands-delete-branches': 'it follows a command, and runs only when the command named a branch',
+  'route-back': 'started by hand only',
+  'spawn-work-items': 'started by hand only',
 };
 
 /** The triggers of a plain workflow: the indented lines under its `on:`, up to the next key at the left margin. */
@@ -73,18 +77,29 @@ function onBlock(file) {
 }
 
 function conditionOf({ file, where }) {
+  if (file === ENTRY_FILE) return jobCondition(where.split(':')[1]);
   const text = read(`workflows/${file}`);
   if (where === 'frontmatter') return frontmatterIf(text);
   const [kind, id] = where.split(':');
-  return kind === 'job' ? jobIf(text, id) : stepIf(text, id);
+  return kind === 'job' ? assert.fail(`${file}: no plain workflow has a job to read any more`) : stepIf(text, id);
 }
 
-test('every workflow either carries the pause condition or is listed as not paused, and a new one must choose', () => {
+/** Evaluates the condition of a row for a context. A job of the entry gets the input `handler` and the schedule string its start term reads. */
+function holds(row, context) {
+  return holdsOf(conditionOf(row), row.file === ENTRY_FILE ? startContext(row.where.split(':')[1], context) : context);
+}
+
+test('every workflow and every job of the entry either carries the pause condition or is listed as not paused, and a new one must choose', () => {
   const files = fs.readdirSync(new URL('../workflows/', import.meta.url)).filter((f) => /\.(md|yml)$/.test(f)).sort();
   const covered = new Set(COVERED.map((c) => c.file));
   assert.deepEqual([...files].filter((f) => !covered.has(f) && !(f in EXEMPT)), [], 'a workflow that touches issues must read the pause variables, or say here why not');
   assert.deepEqual(Object.keys(EXEMPT).filter((f) => !files.includes(f)), []);
   assert.deepEqual([...covered].filter((f) => f in EXEMPT), []);
+  const jobs = entryJobs().map((j) => j.id);
+  const coveredJobs = COVERED.filter((c) => c.file === ENTRY_FILE).map((c) => c.where.split(':')[1]);
+  assert.deepEqual(jobs.filter((id) => !coveredJobs.includes(id) && !(id in EXEMPT_JOBS)), [], 'a job that touches issues must read the pause variables, or say here why not');
+  assert.deepEqual(Object.keys(EXEMPT_JOBS).filter((id) => !jobs.includes(id)), []);
+  assert.deepEqual(coveredJobs.filter((id) => id in EXEMPT_JOBS), []);
 });
 
 test('each condition has the same pause term in its text, so that one search finds them all', () => {
@@ -92,21 +107,21 @@ test('each condition has the same pause term in its text, so that one search fin
 });
 
 test('with nothing paused each condition holds for an event it is made for', () => {
-  for (const c of COVERED) assert.equal(holds(conditionOf(c), ctx(c.event, { needs: c.needs })), true, `${c.file} (${c.where}) for ${c.event.name}`);
+  for (const c of COVERED) assert.equal(holds(c, ctx(c.event, { needs: c.needs })), true, `${c.file} (${c.where}) for ${c.event.name}`);
 });
 
 test('while paused, by either variable or by both, no condition holds for that event: the run is stopped before it starts', () => {
   for (const [how, names] of Object.entries(PAUSED_BY)) {
-    for (const c of COVERED) assert.equal(holds(conditionOf(c), ctx(c.event, { pausedBy: names, needs: c.needs })), false, `${c.file} (${c.where}) for ${c.event.name}, paused by ${how}`);
+    for (const c of COVERED) assert.equal(holds(c, ctx(c.event, { pausedBy: names, needs: c.needs })), false, `${c.file} (${c.where}) for ${c.event.name}, paused by ${how}`);
   }
 });
 
 test('with the other variable set to anything but true, the one that says true still pauses, and neither pauses alone when it is not true', () => {
   for (const c of COVERED) {
     const text = `${c.file} (${c.where})`;
-    assert.equal(holds(conditionOf(c), { ...ctx(c.event, { needs: c.needs }), vars: { [NEW]: 'true', [OLD]: 'false' } }), false, `${text}: new true, old false`);
-    assert.equal(holds(conditionOf(c), { ...ctx(c.event, { needs: c.needs }), vars: { [NEW]: 'false', [OLD]: 'true' } }), false, `${text}: new false, old true`);
-    assert.equal(holds(conditionOf(c), { ...ctx(c.event, { needs: c.needs }), vars: { [NEW]: 'false', [OLD]: 'false' } }), true, `${text}: both false`);
+    assert.equal(holds(c, { ...ctx(c.event, { needs: c.needs }), vars: { [NEW]: 'true', [OLD]: 'false' } }), false, `${text}: new true, old false`);
+    assert.equal(holds(c, { ...ctx(c.event, { needs: c.needs }), vars: { [NEW]: 'false', [OLD]: 'true' } }), false, `${text}: new false, old true`);
+    assert.equal(holds(c, { ...ctx(c.event, { needs: c.needs }), vars: { [NEW]: 'false', [OLD]: 'false' } }), true, `${text}: both false`);
   }
 });
 
@@ -116,7 +131,7 @@ test('each variable pauses when it says true, in any case: any other value, or n
     for (const value of ['true', 'TRUE', 'True', 'false', 'TRUE ', 'yes', '1', '']) {
       const context = ctx(c.event);
       context.vars = { [name]: value };
-      assert.equal(holds(conditionOf(c), context), value.toLowerCase() !== 'true', `${name}=${JSON.stringify(value)}`);
+      assert.equal(holds(c, context), value.toLowerCase() !== 'true', `${name}=${JSON.stringify(value)}`);
     }
   }
 });
@@ -125,16 +140,19 @@ test('a run started by hand still works while paused, by either variable, for ev
   for (const [how, names] of Object.entries(PAUSED_BY)) {
     for (const c of COVERED.filter((x) => x.manual)) {
       const context = ctx(dispatch, { pausedBy: names, needs: c.needs });
-      assert.equal(holds(conditionOf(c), context), true, `${c.file} (${c.where}), paused by ${how}`);
+      assert.equal(holds(c, context), true, `${c.file} (${c.where}), paused by ${how}`);
     }
   }
   const manual = COVERED.filter((x) => x.manual).map((x) => x.file);
-  for (const c of COVERED) assert.equal(manual.includes(c.file), /^\s+workflow_dispatch:/m.test(read(`workflows/${c.file}`)), `${c.file}: "manual" in this table matches workflow_dispatch in the workflow`);
+  for (const c of COVERED.filter((x) => x.file !== ENTRY_FILE)) assert.equal(manual.includes(c.file), /^\s+workflow_dispatch:/m.test(read(`workflows/${c.file}`)), `${c.file}: "manual" in this table matches workflow_dispatch in the workflow`);
+  // a job of the entry starts for a run by hand of its handler only when its old condition said so: the table says which
+  for (const c of COVERED.filter((x) => x.file === ENTRY_FILE)) assert.equal(holds(c, ctx(dispatch)), Boolean(c.manual), `${c.where}: "manual" in this table is what a run by hand of its handler does`);
 });
 
 test('the workflows that are not paused are the ones that should keep running', () => {
-  for (const file of ['route-back.yml', 'spawn-work-items.yml']) {
-    assert.deepEqual([...onBlock(file).matchAll(/^  ([a-z_]+):/gm)].map((m) => m[1]), ['workflow_dispatch'], `${file} is started by hand only`);
+  for (const id of ['route-back', 'spawn-work-items']) {
+    const events = [...jobCondition(id).matchAll(/github\.event_name == '([a-z_]+)'/g)].map((m) => m[1]);
+    assert.deepEqual([...new Set(events)], ['workflow_dispatch'], `${id} is started by hand only`);
   }
   for (const file of ['issue-concierge-updater.yml', 'check-deployment.yml']) {
     assert.doesNotMatch(onBlock(file), /^  (issues|issue_comment|pull_request_target):/m, `${file} reacts to no issue`);
@@ -142,8 +160,8 @@ test('the workflows that are not paused are the ones that should keep running', 
 });
 
 test('the status page and the commands are told whether the Concierge is paused, by both variables and by nothing else', () => {
-  for (const file of ['status.yml', 'commands.yml']) {
-    const text = read(`workflows/${file}`);
+  for (const file of ['status', 'commands']) {
+    const text = handlerText(file);
     const pass = (name) => new RegExp(`^\\s+${name}: \\$\\{\\{ vars\\.${name} \\}\\}$`, 'm');
     assert.match(text, pass(NEW), `${file} passes ${NEW}`);
     assert.match(text, pass(OLD), `${file} passes ${OLD}`);
@@ -186,6 +204,9 @@ test('the docs, the record and the checklist say the same', () => {
   assert.match(read('README.md'), /To stop the Concierge in a repository, create the repository variable `ISSUE_CONCIERGE_PAUSED`/);
   for (const file of ['README.md', 'docs/deployment.md', 'docs/multi-phase-design.md']) assert.match(read(file), /`CONCIERGE_PAUSED`/, `${file} says that the older name still works`);
   assert.match(read('shared/settings.yml'), /NOT HERE: the pause switch/);
-  assert.match(read('docs/decisions/README.md'), /\| 0037 \| \[The Concierge is paused by a repository variable\]\(0037-the-concierge-is-paused-by-a-repository-variable\.md\) \| (accepted|superseded by 0054) \|/);
+  const index = read('docs/decisions/README.md');
+  assert.match(index, /\| 0037 \| \[The Concierge is paused by a repository variable\]\(0037-the-concierge-is-paused-by-a-repository-variable\.md\) \| (accepted|superseded by 0054) \|/);
+  assert.match(index, /\| 0054 \| \[The Concierge is paused by a repository variable\]\(0054-the-concierge-is-paused-by-a-repository-variable\.md\) \| (proposed|accepted) \|/);
   assert.match(read('docs/decisions/0037-the-concierge-is-paused-by-a-repository-variable.md'), /^status: (accepted|superseded by 0054)$/m);
+  assert.match(read('docs/decisions/0054-the-concierge-is-paused-by-a-repository-variable.md'), /^supersedes:\n {2}- 0037$/m);
 });
