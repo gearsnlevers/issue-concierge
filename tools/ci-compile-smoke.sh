@@ -188,7 +188,12 @@ for name in plan-triage plan-worker; do
   else
     prompt="$lock"
   fi
-  if ! perl -0pe 's/<!--.*?-->//gs' "$prompt" | grep -qF "$marker"; then
+  # The rendered text goes to a file first, not into a pipe: `grep -q` stops at the first match, and with pipefail
+  # a perl that is still writing the rest of a prompt of more than one buffer is killed by SIGPIPE (status 141), which
+  # failed this check now and then on a prompt that does hold the marker.
+  rendered="$tmp/$name.rendered-prompt"
+  perl -0pe 's/<!--.*?-->//gs' "$prompt" > "$rendered"
+  if ! grep -qF "$marker" "$rendered"; then
     echo "::error::the rendered $name prompt does not contain '$marker' (an HTML comment is removed by gh-aw)"
     exit 1
   fi
