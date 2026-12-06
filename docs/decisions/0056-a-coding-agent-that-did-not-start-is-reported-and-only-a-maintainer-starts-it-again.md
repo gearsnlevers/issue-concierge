@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-05
 decision-makers:
   - maintainers
@@ -17,6 +17,7 @@ issues:
   - rockcarver/frodo-lib#754
 supersedes:
   - 0041
+seal: sha256-g1:5c7eb944a4e4dfa115e6a89f89d91df363e18216bb470a061d780800f35513b8
 ---
 
 # A coding agent that did not start is reported, and only a maintainer starts it again

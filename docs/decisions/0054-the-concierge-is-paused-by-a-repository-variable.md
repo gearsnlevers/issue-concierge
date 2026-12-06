@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-05
 decision-makers:
   - maintainers
@@ -17,6 +17,7 @@ issues:
   - gearsnlevers/issue-concierge#150
 supersedes:
   - 0037
+seal: sha256-g1:c65b1abe7a6b8d617170c1304f154b3b9ab1b10f3d8ae4818aa02f1a4856423b
 ---
 
 # The Concierge is paused by a repository variable

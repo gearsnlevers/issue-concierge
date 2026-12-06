@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-05
 decision-makers:
   - maintainers
@@ -15,6 +15,7 @@ issues:
   - rockcarver/frodo-cli#919
 supersedes:
   - 0031
+seal: sha256-g1:7f29f4faf2c9a6f6d5bd323cd21de4af4092608005dc51966f477d599a53acee
 ---
 
 # The work of a link is routed back by one explicit act

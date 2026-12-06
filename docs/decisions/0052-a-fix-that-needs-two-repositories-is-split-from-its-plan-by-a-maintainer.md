@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-05
 decision-makers:
   - maintainers
@@ -16,6 +16,7 @@ issues:
   - rockcarver/frodo-cli#919
 supersedes:
   - 0032
+seal: sha256-g1:a96bf7f3fba6c2f8a826b0492e8de83396701d9759cf7244876d87a28c1cd860
 ---
 
 # A fix that needs two repositories is split from its plan by a maintainer

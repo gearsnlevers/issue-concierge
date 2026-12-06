@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-05
 decision-makers:
   - maintainers
@@ -14,6 +14,7 @@ issues:
   - gearsnlevers/issue-concierge#150
 supersedes:
   - 0036
+seal: sha256-g1:6a6925dd41cbc3b7cd10267e7277708bd00db5aa0442f01c5cabb478192c1a28
 ---
 
 # A maintainer decides by command, from the issue

@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-05
 decision-makers:
   - maintainers
@@ -14,6 +14,7 @@ issues:
   - rockcarver/frodo-cli#922
 supersedes:
   - 0027
+seal: sha256-g1:d74c93ecdc193311590fe0a387593b45f225c134fc8c4c6e7c7beb88163e86d8
 ---
 
 # The related-repo closer trusts the proof of the link, not the author of the issue

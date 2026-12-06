@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-05
 decision-makers:
   - maintainers
@@ -17,6 +17,7 @@ issues:
   - vscheuber/repo-concierge#37
 supersedes:
   - 0005
+seal: sha256-g1:fbf2289c93277b316ac579133131f275489429722cecf4c96e35bfcd4afb80b8
 ---
 
 # A maintainer holds the levers of the pipeline

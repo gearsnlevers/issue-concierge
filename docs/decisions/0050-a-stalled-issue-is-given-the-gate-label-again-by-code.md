@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-05
 decision-makers:
   - maintainers
@@ -12,6 +12,7 @@ issues:
   - rockcarver/frodo-lib#803
 supersedes:
   - 0030
+seal: sha256-g1:a06d2ff62fd794556f66c6a33c2fa52fa5c7b7c88b904f7471a19f8b071b2fef
 ---
 
 # A stalled issue is given the gate label again by code

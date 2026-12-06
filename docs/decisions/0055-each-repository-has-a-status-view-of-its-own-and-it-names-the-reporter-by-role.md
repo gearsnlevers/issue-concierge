@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-05
 decision-makers:
   - maintainers
@@ -16,6 +16,7 @@ issues:
   - rockcarver/frodo-lib#851
 supersedes:
   - 0040
+seal: sha256-g1:215b582a69653615fd9a76cbd7825c2c617088d36472fcedb174ee4dfac1de61
 ---
 
 # Each repository has a status view of its own, and it tells a reporter from a maintainer by role

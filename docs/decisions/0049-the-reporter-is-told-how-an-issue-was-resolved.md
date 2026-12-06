@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-05
 decision-makers:
   - maintainers
@@ -17,6 +17,7 @@ issues:
   - rockcarver/frodo-lib#806
 supersedes:
   - 0029
+seal: sha256-g1:7a0aec9e901d0fa77dd501ba2816fa60a164ca76dc3991baaa96a752d85e8e40
 ---
 
 # The reporter is told how an issue was resolved

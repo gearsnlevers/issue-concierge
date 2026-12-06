@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-05
 decision-makers:
   - maintainers
@@ -13,6 +13,7 @@ issues:
   - gearsnlevers/issue-concierge#150
 supersedes:
   - 0019
+seal: sha256-g1:42e284c8f5233f3e12af732dd251322645e5b85a7459e612492a8d7ab5fbccae
 ---
 
 # Split repositories link issues and never transfer them

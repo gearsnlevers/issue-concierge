@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-05
 decision-makers:
   - maintainers
@@ -12,6 +12,7 @@ issues:
   - gearsnlevers/issue-concierge#150
 supersedes:
   - 0012
+seal: sha256-g1:14b6621743721a3753f158b9ca6385f00e8fe3e4e18dc0eee80509929f2a2932
 ---
 
 # One entry workflow runs the plain handlers as jobs
