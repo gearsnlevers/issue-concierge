@@ -1,6 +1,6 @@
 # Dependencies
 
-Reference for the dependency gate. The triage workflow detects declarations. The watcher (`workflows/dependency-watch.yml` with `scripts/dependency-watch.mjs`) resolves them. No LLM resolves a dependency.
+Reference for the dependency gate. The triage workflow detects declarations. The watcher (the job `dependency-watch` of `workflows/issue-concierge.yml`, with `scripts/dependency-watch.mjs`) resolves them. No LLM resolves a dependency.
 
 ## Declaring a dependency
 
