@@ -54,6 +54,7 @@ const COVERED = [
 
 /** What is not paused, and why. */
 const EXEMPT = {
+  'issue-concierge.yml': 'the entry: its jobs are the handlers whose files are covered here while they exist, and the jobs are covered in their place when the files go',
   'status.yml': 'the maintainer\'s view: it shows that the Concierge is paused',
   'commands.yml': 'the maintainer\'s control: it refuses what would start a gate, and still declines and lists',
   'issue-concierge-updater.yml': 'it changes the Concierge\'s own files, not an issue or a pull request',

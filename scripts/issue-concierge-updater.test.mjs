@@ -826,6 +826,7 @@ test('the real release: the policy section names the four files that declare the
   assert.deepEqual(pullRequestTargetFiles(desired), {
     files: [
       '.github/workflows/dependency-watch.yml',
+      '.github/workflows/issue-concierge.yml',
       '.github/workflows/janitor.yml',
       '.github/workflows/pr-ready-signal.yml',
       '.github/workflows/pr-triage.lock.yml',

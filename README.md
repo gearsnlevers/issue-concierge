@@ -227,6 +227,7 @@ Templates are in `shared/`. A repository can also supply an environment agent (s
 │   ├── janitor.yml
 │   ├── related-repo-closer.yml
 │   ├── waiting-for-release.yml
+│   ├── issue-concierge.yml
 │   ├── release-closer.md
 │   ├── issue-concierge-updater.yml
 │   ├── check-deployment.yml

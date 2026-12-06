@@ -306,6 +306,22 @@ test('shortGateName drops the product\'s prefix, old or new, and nothing else', 
   assert.ok(GATE_PREFIX.test('Issue Concierge 4e ▸ Updater') && GATE_PREFIX.test('Concierge 4e ▸ Updater') && !GATE_PREFIX.test('My Issue Concierge 1a'));
 });
 
+// The plain handlers are jobs of one workflow named "Issue Concierge", with no code after the prefix. Its runs are the Concierge's
+// too: a failed handler has to show on the status page, under the name of the workflow, with a link to the run that marks the job.
+test('the entry workflow is a gate under its own name: its failures and last good run are listed, and a similar name is not', () => {
+  assert.equal(shortGateName('Issue Concierge'), 'Issue Concierge');
+  assert.ok(GATE_PREFIX.test('Issue Concierge') && !GATE_PREFIX.test('Issue ConciergeX') && !GATE_PREFIX.test('Issue Conciergerie 1a'));
+  const run = (name, conclusion, at, extra = {}) => ({ name, conclusion, status: 'completed', created_at: at, html_url: `https://x/${at}`, ...extra });
+  const out = runHealth([
+    run('Issue Concierge', 'success', '2026-10-27T10:00:00Z'),
+    run('Issue Concierge', 'failure', '2026-10-27T11:00:00Z'),
+    run('Issue Concierge', 'skipped', '2026-10-27T11:30:00Z'),
+    run('Issue Concierge 1a ▸ Issue Worker', 'success', '2026-10-27T09:00:00Z'),
+  ], { now: Date.parse('2026-10-27T12:00:00Z') });
+  assert.deepEqual(out.lastGood.map((g) => g.name), ['Issue Concierge', 'Issue Concierge 1a ▸ Issue Worker'].sort((a, b) => shortGateName(a).localeCompare(shortGateName(b))));
+  assert.deepEqual(out.failures.map((f) => f.name), ['Issue Concierge']);
+});
+
 // ---------------------------------------------------------------- the pin, releases, the token
 
 test('readPin reads source, version and channel, with stable as the default channel', () => {

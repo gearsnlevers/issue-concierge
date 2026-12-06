@@ -672,6 +672,7 @@ These can be applied with classic branch protection or with a ruleset. Required 
     "workflow_path": {
       "include": [
         ".github/workflows/dependency-watch.yml",
+        ".github/workflows/issue-concierge.yml",
         ".github/workflows/janitor.yml",
         ".github/workflows/pr-ready-signal.yml",
         ".github/workflows/pr-triage.lock.yml"

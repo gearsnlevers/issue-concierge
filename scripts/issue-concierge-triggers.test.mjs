@@ -14,7 +14,7 @@ test('every workflow the Concierge delivers can be read, and the reader finds th
   // The gh-aw options that sit under `on:` of a definition next to the events. tools/workflow-starts.mjs knows the events by name and skips these.
   const options = new Set(['permissions', 'roles', 'steps']);
   const files = workflowFiles();
-  assert.equal(files.length, 22, 'the workflows/ folder as this test was written; a new file is read here too');
+  assert.equal(files.length, 23, 'the workflows/ folder as this test was written; a new file is read here too');
   for (const file of files) {
     const events = declaredEvents(read(file), file);
     assert.ok(events, `${file}: its on: can be read`);
@@ -24,7 +24,7 @@ test('every workflow the Concierge delivers can be read, and the reader finds th
 
 test('exactly four of the delivered files declare pull_request_target: the three plain workflows and the PR triage definition', () => {
   const declaring = workflowFiles().filter((file) => declaresPullRequestTarget(read(file), file));
-  assert.deepEqual(declaring, ['dependency-watch.yml', 'janitor.yml', 'pr-ready-signal.yml', 'pr-triage.md']);
+  assert.deepEqual(declaring, ['dependency-watch.yml', 'issue-concierge.yml', 'janitor.yml', 'pr-ready-signal.yml', 'pr-triage.md']);
 });
 
 test('a block mapping: the events are the keys at the indentation of the first, whatever sits under them', () => {

@@ -278,7 +278,7 @@ test('every workflow that acts on an issue or pull request checks the label', ()
 test('only the issue worker and the plan approval resume start on a label being removed', () => {
   const files = fs.readdirSync(new URL('../workflows/', import.meta.url)).filter((f) => /\.(md|yml)$/.test(f));
   const listeners = files.filter((f) => /^\s+types:.*\bunlabeled\b/m.test(read(`workflows/${f}`))).sort();
-  assert.deepEqual(listeners, ['issue-worker.md', 'plan-approval-resume.yml']);
+  assert.deepEqual(listeners, ['issue-concierge.yml', 'issue-worker.md', 'plan-approval-resume.yml']);
 });
 
 // ------------------------------------------------------------------ the release closer's code step

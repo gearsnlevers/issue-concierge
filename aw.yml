@@ -12,6 +12,7 @@ files:
   - workflows/pr-triage.md
   - workflows/release-closer.md
   - workflows/waiting-for-release.yml
+  - workflows/issue-concierge.yml
   - scripts/resolution.mjs
   - workflows/dependency-watch.yml
   - scripts/dependency-watch.mjs

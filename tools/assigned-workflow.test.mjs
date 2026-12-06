@@ -25,7 +25,7 @@ test('the handler is a job of the janitor, so no workflow is added, and the jani
   assert.match(code, /^on:\n {2}issues:\n {4}types: \[labeled, assigned, unassigned, closed\]$/m);
   assert.deepEqual([...code.matchAll(/^ {2}([a-z-]+):$/gm)].map((m) => m[1]).filter((n) => ['clean', 'held-runs', 'assigned'].includes(n)), ['clean', 'held-runs', 'assigned']);
   const users = fs.readdirSync(new URL('../workflows/', import.meta.url)).filter((f) => /\.(md|yml)$/.test(f) && read(`workflows/${f}`).includes('assigned.mjs'));
-  assert.deepEqual(users, ['janitor.yml'], 'no other workflow runs the script');
+  assert.deepEqual(users, ['issue-concierge.yml', 'janitor.yml'], 'no other workflow runs the script');
 });
 
 test('the job has the two permissions it needs, no secret, and writes with the workflow token, which starts no workflow', () => {

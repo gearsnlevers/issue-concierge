@@ -54,6 +54,7 @@ test('the policy names exactly the files of this release that declare pull_reque
   assert.deepEqual(policy.conditions.workflow_path.include, files);
   assert.deepEqual(files, [
     '.github/workflows/dependency-watch.yml',
+    '.github/workflows/issue-concierge.yml',
     '.github/workflows/janitor.yml',
     '.github/workflows/pr-ready-signal.yml',
     '.github/workflows/pr-triage.lock.yml',
@@ -76,7 +77,7 @@ test('the policy lists every event, which is every event these files use and the
     const source = desired.has(dest) ? dest : dest.replace(/\.lock\.yml$/, '.md');
     for (const event of declaredEvents(desired.get(source).content.toString('utf8'), source)) if (EVENTS.includes(event)) used.add(event);
   }
-  assert.deepEqual([...used].sort(), ['issues', 'pull_request_target', 'push', 'release', 'schedule', 'workflow_dispatch']);
+  assert.deepEqual([...used].sort(), ['issue_comment', 'issues', 'pull_request_target', 'push', 'release', 'schedule', 'workflow_dispatch']);
   for (const event of used) assert.ok(rules[0].parameters.allowed_events.includes(event), event);
 });
 

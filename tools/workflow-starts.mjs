@@ -4,8 +4,13 @@
 // branch and changed paths) and a job of it passes its own `if:`. The `if:` expressions are evaluated by tools/workflow-condition.mjs
 // (the one evaluator of the repository); this file adds what that file does not do: reading the `on:` block of a workflow and building
 // the context of an event from a fixture of tools/fixtures/workflow-starts.json. Not part of a release.
+//
+// The entry workflow (workflows/issue-concierge.yml) holds the plain handlers as jobs. The table names a job as it did before the entry (the file stem of
+// the former workflow for its first job, `stem/job` for another); `JOB_ID_OF` of tools/entry-workflow.mjs is the one place that maps those names to the ids
+// of the jobs of the entry. A run by hand of a handler is selected inside the entry by `inputs.handler`; every other file is addressed by its own stem.
 import fs from 'node:fs';
 import { holds, frontmatterIf, read } from './workflow-condition.mjs';
+import { ENTRY_FILE, HANDLERS, tableNameOfJob } from './entry-workflow.mjs';
 
 /** The repository id every fixture runs in: a pull request from this repository has it as the id of its head repository. */
 export const REPOSITORY_ID = 7;
@@ -27,7 +32,12 @@ const flow = (s) => s.replace(/^\[|\]$/g, '').split(',').map((x) => unquote(x.tr
 
 /** Every file of workflows/, sorted. */
 export const workflowFiles = () => fs.readdirSync(new URL('../workflows/', import.meta.url)).filter((f) => /\.(md|yml)$/.test(f)).sort();
-/** `janitor` for `janitor.yml`. */
+/**
+ * The files the table evaluates. While the 13 former handler files are still there (they go in the commit after the records are accepted), they are
+ * left out: the entry workflow is what the table pins, and tools/entry-workflow.test.mjs compares each of its jobs with the file it replaces.
+ */
+export const tableFiles = () => workflowFiles().filter((f) => !HANDLERS.includes(f.replace(/\.yml$/, '')));
+/** `janitor` for `janitor.yml`, and `issue-concierge` for the entry workflow. */
 export const stem = (file) => file.replace(/\.(md|yml)$/, '');
 /** A gh-aw definition has the frontmatter and the prompt; a plain workflow is a YAML file. */
 export const isAgent = (file) => file.endsWith('.md');
@@ -192,9 +202,16 @@ export const readsOutput = (job) => job.condition !== null && /\bneeds\.[A-Za-z0
 
 /**
  * The name of a job in the table: the file stem for the first job of a workflow (`janitor` is the job `clean`), `stem/job` for every other.
- * A workflow of one job is therefore known by its stem alone.
+ * A workflow of one job is therefore known by its stem alone. The jobs of the entry workflow are named by the map of tools/entry-workflow.mjs.
  */
-export const jobName = (file, jobs, job) => (jobs[0].id === job.id ? stem(file) : `${stem(file)}/${job.id}`);
+export function jobName(file, jobs, job) {
+  if (file === ENTRY_FILE) {
+    const name = tableNameOfJob(job.id);
+    if (!name) throw new Error(`the job ${job.id} of the entry workflow has no name in the table (JOB_ID_OF of tools/entry-workflow.mjs)`);
+    return name;
+  }
+  return jobs[0].id === job.id ? stem(file) : `${stem(file)}/${job.id}`;
+}
 
 /**
  * Read a fixture of the table into the GitHub context a condition is evaluated against. The table holds only what a condition reads, and
@@ -207,7 +224,11 @@ export function contextOf(fixture, defaults) {
   if (fixture.label) event.label = { name: fixture.label };
   if (fixture.assignee) event.assignee = { login: fixture.assignee };
   if (fixture.event === 'schedule') event.schedule = fixture.schedule;
-  if (fixture.event === 'workflow_dispatch') event.inputs = fixture.inputs ?? {};
+  // The inputs of a run by hand. A boolean input is a boolean in the `inputs` context: the table writes 'true' and 'false'. The entry selects its handler by `handler`.
+  const inputs = fixture.event === 'workflow_dispatch'
+    ? Object.fromEntries(Object.entries({ handler: fixture.handler, ...fixture.inputs }).map(([k, v]) => [k, v === 'true' ? true : v === 'false' ? false : v]))
+    : {};
+  if (fixture.event === 'workflow_dispatch') event.inputs = inputs;
   const labelsOf = (labels) => {
     const names = [...(labels ?? [])];
     if (fixture.action === 'labeled' && fixture.label) names.push(fixture.label);
@@ -232,7 +253,7 @@ export function contextOf(fixture, defaults) {
     const p = { ...defaults.pull_request, ...fixture.pull_request };
     event.pull_request = { labels: labelsOf(p.labels), merged: p.merged, head: { repo: { id: p.fork ? REPOSITORY_ID + 1 : REPOSITORY_ID } } };
   }
-  return { vars: { ...fixture.vars }, github: { event_name: fixture.event, repository_id: REPOSITORY_ID, event }, needs: {} };
+  return { vars: { ...fixture.vars }, inputs, github: { event_name: fixture.event, repository_id: REPOSITORY_ID, event }, needs: {} };
 }
 
 const CONDITION_ALWAYS_RUNS = /\b(?:cancelled|always)\(\)/;
@@ -244,10 +265,11 @@ const CONDITION_ALWAYS_RUNS = /\b(?:cancelled|always)\(\)/;
  */
 export function plainStarts(fixture, defaults) {
   const started = [];
-  for (const file of workflowFiles().filter((f) => !isAgent(f))) {
+  for (const file of tableFiles().filter((f) => !isAgent(f))) {
     const text = read(`workflows/${file}`);
     if (!onMatches(triggersOf(text), fixture)) continue;
-    if (fixture.event === 'workflow_dispatch' && fixture.handler !== stem(file)) continue;
+    // a run by hand is addressed to one workflow; the entry workflow reads `inputs.handler` in the condition of each of its jobs
+    if (fixture.event === 'workflow_dispatch' && file !== ENTRY_FILE && fixture.handler !== stem(file)) continue;
     const jobs = jobsOf(text);
     const result = {};
     for (const job of jobs) {
@@ -269,7 +291,7 @@ export function plainStarts(fixture, defaults) {
  */
 export function agentStarts(fixture, defaults) {
   const started = [];
-  for (const file of workflowFiles().filter(isAgent)) {
+  for (const file of tableFiles().filter(isAgent)) {
     const text = read(`workflows/${file}`);
     if (!onMatches(triggersOf(text), fixture)) continue;
     if (fixture.event === 'workflow_dispatch' && fixture.handler !== stem(file)) continue;

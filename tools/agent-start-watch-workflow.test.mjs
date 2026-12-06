@@ -121,7 +121,7 @@ test('the docs, the record and the checklist say the same', () => {
 test('nothing starts the agent again by itself: the label has four readers and none of them hands the issue on, except the maintainer\'s /retry', () => {
   // the watch that sets it, the status issue, the options comment of the commands and the janitor; the one place that hands the issue on is /retry (scripts/commands.mjs)
   const handsOn = fs.readdirSync(path.join(ROOT, 'workflows')).filter((f) => /\.(yml|md)$/.test(f) && read(`workflows/${f}`).includes('agent-start-failed'));
-  assert.deepEqual(handsOn.sort(), ['agent-start-watch.yml', 'commands.yml', 'janitor.yml', 'status.yml']);
+  assert.deepEqual(handsOn.sort(), ['agent-start-watch.yml', 'commands.yml', 'issue-concierge.yml', 'janitor.yml', 'status.yml']);
   assert.doesNotMatch(code, /plan-triage-handoff/, 'the watch workflow names no hand-off');
   assert.doesNotMatch(read('scripts/agent-start-watch.mjs'), /plan-triage-handoff|LABEL_PLAN_HANDOFF|unassign|closePull/, 'the watch labels and does nothing else');
 });
