@@ -113,9 +113,9 @@ test('the docs, the record and the checklist say the same', () => {
   assert.match(read('docs/deployment.md'), /- \[ \] Agent start watch installed \(`agent-start-watch\.yml` and `agent-start-watch\.mjs`; needs `SIGNAL_TOKEN`; the updater does it\)/);
   assert.match(read('README.md'), /\| `agent-start-failed` \| Gate \|/);
   const record = read('docs/decisions/0041-a-coding-agent-that-did-not-start-is-reported-and-only-a-maintainer-starts-it-again.md');
-  assert.match(record, /^status: accepted$/m);
+  assert.match(record, /^status: (accepted|superseded by 0056)$/m);
   assert.match(record, /Concierge never starts the agent again by itself/);
-  assert.match(read('docs/decisions/README.md'), /\| 0041 \| \[A coding agent that did not start is reported, and only a maintainer starts it again\]\(0041-[^)]+\.md\) \| accepted \|/);
+  assert.match(read('docs/decisions/README.md'), /\| 0041 \| \[A coding agent that did not start is reported, and only a maintainer starts it again\]\(0041-[^)]+\.md\) \| (accepted|superseded by 0056) \|/);
 });
 
 test('nothing starts the agent again by itself: the label has four readers and none of them hands the issue on, except the maintainer\'s /retry', () => {

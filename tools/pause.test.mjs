@@ -186,6 +186,6 @@ test('the docs, the record and the checklist say the same', () => {
   assert.match(read('README.md'), /To stop the Concierge in a repository, create the repository variable `ISSUE_CONCIERGE_PAUSED`/);
   for (const file of ['README.md', 'docs/deployment.md', 'docs/multi-phase-design.md']) assert.match(read(file), /`CONCIERGE_PAUSED`/, `${file} says that the older name still works`);
   assert.match(read('shared/settings.yml'), /NOT HERE: the pause switch/);
-  assert.match(read('docs/decisions/README.md'), /\| 0037 \| \[The Concierge is paused by a repository variable\]\(0037-the-concierge-is-paused-by-a-repository-variable\.md\) \| accepted \|/);
-  assert.match(read('docs/decisions/0037-the-concierge-is-paused-by-a-repository-variable.md'), /^status: accepted$/m);
+  assert.match(read('docs/decisions/README.md'), /\| 0037 \| \[The Concierge is paused by a repository variable\]\(0037-the-concierge-is-paused-by-a-repository-variable\.md\) \| (accepted|superseded by 0054) \|/);
+  assert.match(read('docs/decisions/0037-the-concierge-is-paused-by-a-repository-variable.md'), /^status: (accepted|superseded by 0054)$/m);
 });

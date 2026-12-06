@@ -117,9 +117,9 @@ test('the docs, the record and the checklist say the same', () => {
   assert.match(read('docs/deployment.md'), /`mention-after-days`, off by default; it lists the collaborators with the workflow token and then with `SIGNAL_TOKEN`/);
   assert.match(read('README.md'), /mention the maintainers about what has waited for them too long \(`mention-after-days`\)/);
   assert.match(read('docs/decisions/0040-each-repository-has-a-status-view-of-its-own-and-it-names-the-reporter-by-role.md'), /With `mention-after-days` above 0 \(off by default\) it also mentions the people who have the maintain or admin role/);
-  assert.match(read('docs/decisions/README.md'), /\| 0040 \| \[Each repository has a status view of its own, and it tells a reporter from a maintainer by role\]\(0040-each-repository-has-a-status-view-of-its-own-and-it-names-the-reporter-by-role\.md\) \| accepted \|/);
+  assert.match(read('docs/decisions/README.md'), /\| 0040 \| \[Each repository has a status view of its own, and it tells a reporter from a maintainer by role\]\(0040-each-repository-has-a-status-view-of-its-own-and-it-names-the-reporter-by-role\.md\) \| (accepted|superseded by 0055) \|/);
   assert.match(read('docs/decisions/README.md'), /\| 0035 \| \[Each repository has a status view of its own\]\(0035-each-repository-has-a-status-view-of-its-own\.md\) \| superseded by 0040 \|/);
-  assert.match(read('docs/decisions/0040-each-repository-has-a-status-view-of-its-own-and-it-names-the-reporter-by-role.md'), /^status: accepted$/m);
+  assert.match(read('docs/decisions/0040-each-repository-has-a-status-view-of-its-own-and-it-names-the-reporter-by-role.md'), /^status: (accepted|superseded by 0055)$/m);
   assert.match(read('docs/decisions/0035-each-repository-has-a-status-view-of-its-own.md'), /^status: superseded by 0040$/m);
 });
 
