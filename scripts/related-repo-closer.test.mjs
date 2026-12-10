@@ -736,8 +736,16 @@ test('a work item in another repository is ignored: it is not the original\'s wo
   assert.deepEqual(gh.reads.filter((p) => p.startsWith('repos/someone/')), []);
 });
 
-test('the repository of a marker is compared without regard to case, and several markers for one work item count once', () => {
-  const gh = withWorkItems([spawned(`ROCKCARVER/Frodo-CLI#${CHILD}`), spawned(CHILD_REF), spawned(CHILD_REF)]);
+test('the repository of a marker is compared without regard to case', () => {
+  const gh = withWorkItems([spawned(`ROCKCARVER/Frodo-CLI#${CHILD}`)]);
+  const verdict = decide(canonical(), ctxFor(gh));
+  assert.equal(verdict.action, 'hold');
+  assert.deepEqual(verdict.open, [CHILD_REF], 'named as the original names its repository');
+  assert.deepEqual(gh.reads.filter((p) => p === CHILD_PATH), [CHILD_PATH]);
+});
+
+test('several markers for one work item count once', () => {
+  const gh = withWorkItems([spawned(CHILD_REF), spawned(CHILD_REF), spawned(`ROCKCARVER/Frodo-CLI#${CHILD}`)]);
   const verdict = decide(canonical(), ctxFor(gh));
   assert.equal(verdict.action, 'hold');
   assert.deepEqual(verdict.open, [CHILD_REF]);
