@@ -6,16 +6,20 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import {
   apply,
+  childMarkers,
   closingComment,
   decide,
+  holdComment,
   LABEL_CANONICAL,
   LABEL_ORIGINAL,
   LABEL_WAITING,
+  openFollowUps,
   resolutionFor,
   verifyOriginal,
   waitingComment,
 } from './related-repo-closer.mjs';
 import { resolutionComment } from './resolution.mjs';
+import { spawnedChildren, statusComment } from './spawn-work-items.mjs';
 
 // What went wrong on frodo-lib#806 (2026-10-25): the related-repo closer was a model run. Given the closed issue
 // it had to name the original in its outputs, and it named the closed issue itself (repo frodo-lib, number 806),
@@ -26,6 +30,7 @@ import { resolutionComment } from './resolution.mjs';
 const THIS = 'rockcarver/frodo-lib';
 const RELATED = 'rockcarver/frodo-cli';
 const BOT = { login: 'github-actions[bot]', type: 'Bot' };
+const CANONICAL_COMMENTS = `repos/${THIS}/issues/806/comments?per_page=100&page=1`;
 
 const RELATED_REPOS = (requires) => `this: ${RELATED}
 
@@ -65,6 +70,8 @@ function github(over = {}) {
   const routes = {
     [base]: { status: 200, data: original() },
     [`${base}/comments?per_page=100&page=1`]: { status: 200, data: [pointer()] },
+    // the closed issue's own comments: the closer reads them for the markers of the work items spawned from it
+    [CANONICAL_COMMENTS]: { status: 200, data: [] },
     [`repos/${RELATED}/contents/.github/issue-concierge/related-repos.md`]: {
       status: 200,
       data: { content: Buffer.from(RELATED_REPOS(true)).toString('base64') },
@@ -555,11 +562,12 @@ test('main: a pull request that a bot merged gives no text for the original eith
 });
 
 test('main: when what to tell the original cannot be read, nothing is written (an original is never closed without its explanation)', () => {
+  // the comments of the closed issue are read first, for the work items spawned from it, and that read refuses before the resolution is asked
   const noComments = mainRoutes(false);
   delete noComments[`repos/${THIS}/issues/806/comments?per_page=100&page=1`];
   const a = runMain(noComments);
   assert.equal(a.status, 1);
-  assert.match(a.out, /::error::#806: the comments of rockcarver\/frodo-lib#806 could not be read, so what to tell the original is unknown\. Nothing changed\./);
+  assert.match(a.out, /::error::#806: the comments of rockcarver\/frodo-lib#806 could not be read, so whether work is still open in rockcarver\/frodo-cli is unknown\. Nothing changed\./);
   assert.deepEqual(a.calls.filter((c) => c.method !== 'GET'), []);
 
   const noPull = mainRoutes(false);
@@ -642,4 +650,274 @@ test('an original that carries no-auto-processing is not commented on, labelled 
   assert.equal(verdict.action, 'skip');
   assert.match(verdict.reason, /922: the issue carries no-auto-processing/);
   assert.ok(!gh.reads.some((p) => p.endsWith('/comments?per_page=100&page=1')), 'its comments are not read either');
+});
+
+// ---- the hold: work that belongs to the original's repository is still open -------------------------------------
+// https://github.com/gearsnlevers/issue-concierge/issues/89: the canonical issue closes when the library function is
+// released, and the original in the other repository was closed with it, although the work in that repository, which a
+// maintainer had split off with Spawn Work Items, was not done. Spawn Work Items writes a comment of the harness on the
+// canonical issue with the marker `<!-- spawn:child owner/repo#n -->`; the closer holds the original while such a work
+// item is open in the original's repository. These tests build that comment with the spawner's own function, so the
+// writer and the reader cannot drift apart.
+const CHILD = 950;
+const CHILD_REF = `${RELATED}#${CHILD}`;
+const CHILD_PATH = `repos/${RELATED}/issues/${CHILD}`;
+const spawned = (ref, over = {}) => ({ user: BOT, body: statusComment({ order: 'independent', scope: 'Add the command that calls it' }, ref), ...over });
+const workItem = (over = {}) => ({ number: CHILD, state: 'open', labels: [{ name: 'plan-approval-required' }], ...over });
+/** A GitHub where the closed issue has the given comments and the work items are what `children` maps (number -> answer). */
+function withWorkItems(comments, children = { [CHILD]: { status: 200, data: workItem() } }, over = {}) {
+  const routes = { [CANONICAL_COMMENTS]: { status: 200, data: comments }, ...over };
+  for (const [n, answer] of Object.entries(children)) routes[`repos/${RELATED}/issues/${n}`] = answer;
+  return github(routes);
+}
+const NO_RELEASE = { [`repos/${RELATED}/contents/.github/issue-concierge/related-repos.md`]: { status: 200, data: { content: Buffer.from(RELATED_REPOS(false)).toString('base64') } } };
+
+test('an open work item in the original\'s repository holds the original: one comment, no label, no close', () => {
+  const gh = withWorkItems([spawned(CHILD_REF)]);
+  const verdict = decide(canonical(), ctxFor(gh));
+  assert.equal(verdict.action, 'hold', 'the file says a release is needed, and the hold still comes first');
+  assert.deepEqual(verdict.open, [CHILD_REF]);
+  assert.equal(verdict.original.number, 922);
+
+  const w = writes();
+  const did = apply(verdict, canonical(), { ...ctxFor(gh), ...w });
+  assert.deepEqual(w.calls, [['comment', RELATED, 922, holdComment(THIS, 806, [CHILD_REF])]], 'exactly one write: the comment; no waiting-for-release label, so the release closer never sees it');
+  assert.deepEqual(did, [`commented on ${RELATED}#922`]);
+});
+
+test('an original whose repository needs no release is held as well, and not closed', () => {
+  const gh = withWorkItems([spawned(CHILD_REF)], undefined, NO_RELEASE);
+  const verdict = decide(canonical(), ctxFor(gh));
+  assert.equal(verdict.action, 'hold');
+  const w = writes();
+  apply(verdict, canonical(), { ...ctxFor(gh), ...w });
+  assert.deepEqual(w.calls.map((c) => c[0]), ['comment']);
+});
+
+test('a second run finds the comment of the hold and writes nothing more', () => {
+  const base = `repos/${RELATED}/issues/922`;
+  const gh = withWorkItems([spawned(CHILD_REF)], undefined, {
+    [`${base}/comments?per_page=100&page=1`]: { status: 200, data: [pointer(), { user: BOT, body: holdComment(THIS, 806, [CHILD_REF]) }] },
+  });
+  const w = writes();
+  assert.deepEqual(apply(decide(canonical(), ctxFor(gh)), canonical(), { ...ctxFor(gh), ...w }), []);
+  assert.deepEqual(w.calls, []);
+});
+
+test('the comment of the hold names what is open, says what it waits for, and carries a marker that names the closed issue', () => {
+  const one = holdComment(THIS, 806, [CHILD_REF]);
+  assert.equal(one, `The work tracked in ${THIS}#806 is complete. This issue stays open because work for this repository is still open in ${CHILD_REF}.\n\n<!-- related-repo-closer:hold ${THIS}#806 -->`);
+  assert.match(holdComment(THIS, 806, [`${RELATED}#950`, `${RELATED}#951`]), /still open in rockcarver\/frodo-cli#950, rockcarver\/frodo-cli#951\./);
+  // internal terms stay out of what a reporter reads (the marker is an HTML comment, which GitHub does not show)
+  assert.doesNotMatch(one.replace(/<!--[\s\S]*?-->/g, ''), /waiting-for-release|related-repo\b|label|work item|spawn/i);
+  // a different marker from the other two, so a hold is never taken for the comment of a close or of a wait
+  assert.notEqual(one.match(/<!--.*-->/)[0], waitingComment(THIS, 806, RELATED).match(/<!--.*-->/)[0]);
+  assert.notEqual(one.match(/<!--.*-->/)[0], closingComment(THIS, 806).match(/<!--.*-->/)[0]);
+});
+
+test('a work item that is closed counts as done: the original waits for a release or is closed, as before', () => {
+  for (const closed of [workItem({ state: 'closed', state_reason: 'completed' }), workItem({ state: 'closed', state_reason: 'not_planned' })]) {
+    const waiting = decide(canonical(), ctxFor(withWorkItems([spawned(CHILD_REF)], { [CHILD]: { status: 200, data: closed } })));
+    assert.equal(waiting.action, 'waiting', String(closed.state_reason));
+    const closing = decide(canonical(), ctxFor(withWorkItems([spawned(CHILD_REF)], { [CHILD]: { status: 200, data: closed } }, NO_RELEASE)));
+    assert.equal(closing.action, 'close', String(closed.state_reason));
+  }
+  // and it writes what it always wrote
+  const gh = withWorkItems([spawned(CHILD_REF)], { [CHILD]: { status: 200, data: workItem({ state: 'closed' }) } });
+  const w = writes();
+  apply(decide(canonical(), ctxFor(gh)), canonical(), { ...ctxFor(gh), ...w });
+  assert.deepEqual(w.calls, [['label', RELATED, 922, LABEL_WAITING], ['comment', RELATED, 922, waitingComment(THIS, 806, RELATED)]]);
+});
+
+test('a work item in another repository is ignored: it is not the original\'s work, and it is not even read', () => {
+  const gh = withWorkItems([spawned('someone/else#7')]);
+  const verdict = decide(canonical(), ctxFor(gh));
+  assert.equal(verdict.action, 'waiting');
+  assert.deepEqual(gh.reads.filter((p) => p.startsWith('repos/someone/')), []);
+});
+
+test('the repository of a marker is compared without regard to case, and several markers for one work item count once', () => {
+  const gh = withWorkItems([spawned(`ROCKCARVER/Frodo-CLI#${CHILD}`), spawned(CHILD_REF), spawned(CHILD_REF)]);
+  const verdict = decide(canonical(), ctxFor(gh));
+  assert.equal(verdict.action, 'hold');
+  assert.deepEqual(verdict.open, [CHILD_REF]);
+  assert.equal(gh.reads.filter((p) => p === CHILD_PATH).length, 1, 'asked once');
+});
+
+test('with several work items in the original\'s repository, any open one holds, and the comment names the open ones only', () => {
+  const gh = withWorkItems([spawned(CHILD_REF), spawned(`${RELATED}#951`), spawned(`${RELATED}#952`)], {
+    [CHILD]: { status: 200, data: workItem({ state: 'closed' }) },
+    951: { status: 200, data: workItem({ number: 951 }) },
+    952: { status: 200, data: workItem({ number: 952 }) },
+  });
+  const verdict = decide(canonical(), ctxFor(gh));
+  assert.equal(verdict.action, 'hold');
+  assert.deepEqual(verdict.open, [`${RELATED}#951`, `${RELATED}#952`]);
+  const none = decide(canonical(), ctxFor(withWorkItems([spawned(CHILD_REF), spawned(`${RELATED}#951`)], { [CHILD]: { status: 200, data: workItem({ state: 'closed' }) }, 951: { status: 200, data: workItem({ number: 951, state: 'closed' }) } })));
+  assert.equal(none.action, 'waiting', 'all closed: as before');
+});
+
+test('only a comment of the harness can hold an original: a person or another bot can write the text of a marker', () => {
+  for (const user of [{ login: 'a-stranger', type: 'User' }, { login: 'dependabot[bot]', type: 'Bot' }, { login: 'github-actions[bot]', type: 'User' }, null]) {
+    const gh = withWorkItems([spawned(CHILD_REF, { user })]);
+    assert.equal(decide(canonical(), ctxFor(gh)).action, 'waiting', JSON.stringify(user));
+    assert.ok(!gh.reads.includes(CHILD_PATH), 'a marker that is not believed is not followed');
+  }
+  assert.equal(decide(canonical(), ctxFor(withWorkItems([spawned(CHILD_REF)]))).action, 'hold', 'the control: the same comment from the harness');
+});
+
+test('a work item that cannot be read is an error, and nothing is held, closed or labelled', () => {
+  for (const status of [403, 404, 500]) {
+    const verdict = decide(canonical(), ctxFor(withWorkItems([spawned(CHILD_REF)], { [CHILD]: { status, data: null } })));
+    assert.equal(verdict.action, 'error', `status ${status}`);
+    assert.match(verdict.reason, new RegExp(`rockcarver/frodo-cli#950, a work item spawned from rockcarver/frodo-lib#806, could not be read \\(HTTP ${status}\\), so whether work is still open in rockcarver/frodo-cli is unknown`));
+  }
+  const noAnswer = decide(canonical(), ctxFor(withWorkItems([spawned(CHILD_REF)], {})));
+  assert.equal(noAnswer.action, 'error', 'a path GitHub does not know is a 404');
+});
+
+test('a work item that is a pull request, or has no state, is an error too: the original is not closed on a guess', () => {
+  const pull = decide(canonical(), ctxFor(withWorkItems([spawned(CHILD_REF)], { [CHILD]: { status: 200, data: workItem({ pull_request: {} }) } })));
+  assert.equal(pull.action, 'error');
+  assert.match(pull.reason, /rockcarver\/frodo-cli#950, named as a work item spawned from rockcarver\/frodo-lib#806, is a pull request/);
+  for (const state of [undefined, 'draft', '']) {
+    const odd = decide(canonical(), ctxFor(withWorkItems([spawned(CHILD_REF)], { [CHILD]: { status: 200, data: workItem({ state }) } })));
+    assert.equal(odd.action, 'error', String(state));
+    assert.match(odd.reason, /has no state/);
+  }
+});
+
+test('one work item that cannot be read is an error even when another is open: nothing is guessed', () => {
+  const gh = withWorkItems([spawned(CHILD_REF), spawned(`${RELATED}#951`)], { [CHILD]: { status: 200, data: workItem() }, 951: { status: 404, data: null } });
+  const verdict = decide(canonical(), ctxFor(gh));
+  assert.equal(verdict.action, 'error');
+  assert.match(verdict.reason, /#951.*HTTP 404/);
+});
+
+test('the comments of the closed issue that cannot be read are an error: whether work is open is unknown', () => {
+  const gh = withWorkItems([], {}, { [CANONICAL_COMMENTS]: { status: 403, data: null } });
+  const verdict = decide(canonical(), ctxFor(gh));
+  assert.equal(verdict.action, 'error');
+  assert.match(verdict.reason, /the comments of rockcarver\/frodo-lib#806 could not be read, so whether work is still open in rockcarver\/frodo-cli is unknown/);
+});
+
+test('a closed issue without a marker, and one whose markers are in a comment that does not parse, is closed or waits as before', () => {
+  assert.equal(decide(canonical(), ctxFor(withWorkItems([]))).action, 'waiting');
+  const bad = [spawned(CHILD_REF, { body: `<!-- spawn:child ${CHILD_REF} --` }), spawned(CHILD_REF, { body: `spawn:child ${CHILD_REF}` }), spawned(CHILD_REF, { body: '<!-- spawn:child nonsense -->' }), spawned(CHILD_REF, { body: null })];
+  assert.equal(decide(canonical(), ctxFor(withWorkItems(bad))).action, 'waiting');
+});
+
+test('a dry run of a hold decides everything and writes nothing', () => {
+  const gh = withWorkItems([spawned(CHILD_REF)]);
+  const w = writes();
+  const did = apply(decide(canonical(), ctxFor(gh)), canonical(), { ...ctxFor(gh, { dryRun: true }), ...w });
+  assert.deepEqual(did, [`commented on ${RELATED}#922`]);
+  assert.deepEqual(w.calls, []);
+});
+
+test('the opt-out is checked before a work item is looked for: nothing of the hold is read for an item that carries no-auto-processing', () => {
+  const canonicalOut = withWorkItems([spawned(CHILD_REF)]);
+  const a = decide(canonical({ labels: [{ name: LABEL_CANONICAL }, { name: 'no-auto-processing' }] }), ctxFor(canonicalOut));
+  assert.equal(a.action, 'skip');
+  assert.deepEqual(canonicalOut.reads, []);
+
+  const originalOut = withWorkItems([spawned(CHILD_REF)], undefined, { [`repos/${RELATED}/issues/922`]: { status: 200, data: original({ labels: [{ name: LABEL_ORIGINAL }, { name: 'no-auto-processing' }] }) } });
+  const b = decide(canonical(), ctxFor(originalOut));
+  assert.equal(b.action, 'skip');
+  assert.match(b.reason, /922: the issue carries no-auto-processing/);
+  assert.ok(!originalOut.reads.includes(CANONICAL_COMMENTS) && !originalOut.reads.includes(CHILD_PATH), 'no hold is looked for');
+});
+
+test('a hold comes after the cheap checks and the configuration: an original that is closed, or a repository that does not list this one, is a skip, not a hold', () => {
+  const closed = decide(canonical(), ctxFor(withWorkItems([spawned(CHILD_REF)], undefined, { [`repos/${RELATED}/issues/922`]: { status: 200, data: original({ state: 'closed' }) } })));
+  assert.equal(closed.action, 'skip');
+  const unlisted = decide(canonical(), ctxFor(withWorkItems([spawned(CHILD_REF)], undefined, { [`repos/${RELATED}/contents/.github/issue-concierge/related-repos.md`]: { status: 200, data: { content: Buffer.from('this: rockcarver/frodo-cli\n\nrelated:\n  - role: other\n    repo: someone/else\n    secret: X\n').toString('base64') } } })));
+  assert.equal(unlisted.action, 'skip');
+  const unreadable = decide(canonical(), ctxFor(withWorkItems([spawned(CHILD_REF)], undefined, { [`repos/${RELATED}/contents/.github/issue-concierge/related-repos.md`]: { status: 404, data: null } })));
+  assert.equal(unreadable.action, 'error');
+  assert.match(unreadable.reason, /related-repos\.md/);
+});
+
+test('openFollowUps: the open work items, or an error, and nothing else', () => {
+  const orig = { repo: RELATED };
+  assert.deepEqual(openFollowUps(canonical(), orig, ctxFor(withWorkItems([spawned(CHILD_REF)]))), { open: [CHILD_REF] });
+  assert.deepEqual(openFollowUps(canonical(), orig, ctxFor(withWorkItems([]))), { open: [] });
+});
+
+test('the marker is read from what the spawner writes, and the spawner finds the same work items with the same function', () => {
+  const comment = statusComment({ order: 'first', scope: 'Add the command' }, CHILD_REF);
+  assert.deepEqual(childMarkers([{ body: 'a plan' }, { body: comment }]), [{ repo: RELATED, number: CHILD, ref: CHILD_REF }]);
+  assert.deepEqual(childMarkers(undefined), []);
+  assert.equal(spawnedChildren([{ body: comment }]).get(RELATED), CHILD_REF);
+  // two markers in one comment, and a work item of each repository, come out in the order written
+  const two = childMarkers([{ body: `<!-- spawn:child a/b#1 -->\n<!-- spawn:child c/d#22 -->` }]);
+  assert.deepEqual(two.map((c) => c.ref), ['a/b#1', 'c/d#22']);
+  assert.deepEqual(two.map((c) => c.number), [1, 22]);
+});
+
+test('resolutionFor: the comments of the closed issue that cannot be read are an error, for the text that tells the original how it was resolved', async () => {
+  const found = await resolutionFor(canonical(), ctxFor(github({ [CANONICAL_COMMENTS]: { status: 403, data: null } })));
+  assert.match(found.error, /the comments of rockcarver\/frodo-lib#806 could not be read/);
+});
+
+// ---- the hold, the whole script ---------------------------------------------------------------------------------
+const holdRoutes = (requires = true, children = { [CHILD]: { status: 200, data: workItem() } }) => {
+  const routes = mainRoutes(requires);
+  routes[CANONICAL_COMMENTS] = { status: 200, data: [spawned(CHILD_REF)] };
+  for (const [n, answer] of Object.entries(children)) routes[`repos/${RELATED}/issues/${n}`] = answer;
+  return routes;
+};
+
+test('main: a hold writes one comment with the cross-repository token, and no label, no close, and no question about the resolution', () => {
+  for (const requires of [true, false]) {
+    const r = runMain(holdRoutes(requires));
+    assert.equal(r.status, 0, r.out);
+    assert.match(r.out, /#806: holds the original while rockcarver\/frodo-cli#950 stays open: commented on rockcarver\/frodo-cli#922/);
+    const written = r.calls.filter((c) => c.method !== 'GET');
+    assert.deepEqual(written.map((c) => `${c.method} ${c.target}`), ['POST repos/rockcarver/frodo-cli/issues/922/comments'], `requires ${requires}`);
+    assert.ok(written.every((c) => c.token === WRITE_TOKEN));
+    assert.ok(written[0].args.includes(`body=${holdComment(THIS, 806, [CHILD_REF])}`));
+    assert.ok(!r.calls.some((c) => c.target === 'graphql'), 'a hold tells nothing of the resolution, so it does not ask for it');
+    assert.ok(r.calls.filter((c) => c.method === 'GET').every((c) => c.token === READ_TOKEN), 'the work item is read with the workflow token');
+  }
+});
+
+test('main: a second run of a hold writes nothing', () => {
+  const routes = holdRoutes(true);
+  routes[`repos/${RELATED}/issues/922/comments?per_page=100&page=1`] = { status: 200, data: [pointer(), { user: BOT, body: holdComment(THIS, 806, [CHILD_REF]) }] };
+  const r = runMain(routes);
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, /holds the original while .* stays open: already done/);
+  assert.deepEqual(r.calls.filter((c) => c.method !== 'GET'), []);
+});
+
+test('main: a dry run of a hold writes nothing and says so', () => {
+  const r = runMain(holdRoutes(true), { args: ['--dry-run'] });
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, /holds the original while rockcarver\/frodo-cli#950 stays open \(dry run, nothing written\)/);
+  assert.deepEqual(r.calls.filter((c) => c.method !== 'GET'), []);
+});
+
+test('main: a work item that cannot be read fails the run and changes nothing', () => {
+  const r = runMain(holdRoutes(true, { [CHILD]: { status: 404, data: null } }));
+  assert.equal(r.status, 1);
+  assert.match(r.out, /::error::#806: rockcarver\/frodo-cli#950, a work item spawned from rockcarver\/frodo-lib#806, could not be read \(HTTP 404\).*Nothing changed\./);
+  assert.deepEqual(r.calls.filter((c) => c.method !== 'GET'), []);
+});
+
+test('main: once the work item is closed, a run closes the original as before, and the comment of the hold stays where it was', () => {
+  const routes = holdRoutes(false, { [CHILD]: { status: 200, data: workItem({ state: 'closed' }) } });
+  routes[`repos/${RELATED}/issues/922/comments?per_page=100&page=1`] = { status: 200, data: [pointer(), { user: BOT, body: holdComment(THIS, 806, [CHILD_REF]) }] };
+  const r = runMain(routes);
+  assert.equal(r.status, 0, r.out);
+  assert.deepEqual(r.calls.filter((c) => c.method !== 'GET').map((c) => `${c.method} ${c.target}`), ['POST repos/rockcarver/frodo-cli/issues/922/comments', 'PATCH repos/rockcarver/frodo-cli/issues/922']);
+});
+
+test('main: an opted-out canonical issue is not held, and nothing about it is written', () => {
+  const routes = holdRoutes(true);
+  routes[`repos/${THIS}/issues/806`] = { status: 200, data: canonical({ labels: [{ name: LABEL_CANONICAL }, { name: 'no-auto-processing' }] }) };
+  const r = runMain(routes);
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, /skipped \(.*no-auto-processing/);
+  assert.deepEqual(r.calls.filter((c) => c.method !== 'GET'), []);
 });

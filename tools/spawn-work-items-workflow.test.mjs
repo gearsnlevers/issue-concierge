@@ -63,7 +63,7 @@ test('script: it creates, comments and gates, and never closes, unlabels, lifts 
   assert.match(script, /createIssue\(item\.repo, childTitle\(item, originRef\), childBody\(item, originRef, verdict\.planUrl\), \[LABEL_HOLD\]\)/, 'a work item starts held and carries no other label');
   assert.doesNotMatch(script, /state=closed|--method', 'DELETE'|--method', 'PATCH'|removeLabel/);
   assert.doesNotMatch(script, /original-in-related-repo|related-repo['"]\s*\)|Reported from \$\{/, 'a work item is not the canonical issue of a link');
-  assert.match(script, /import \{ readComments \} from '\.\/related-repo-closer\.mjs';/);
+  assert.match(script, /import \{ childMarkers, readComments \} from '\.\/related-repo-closer\.mjs';/);
   assert.match(script, /if \(key !== lower\(ctx\.relatedRepo\)\) return skip\(/, 'only the configured related repository');
 });
 
