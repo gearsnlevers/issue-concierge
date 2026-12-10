@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { handlerText, jobCondition } from './entry-workflow.mjs';
 
 // The plan gate stops for a human on high complexity OR high risk (docs/multi-phase-design.md,
 // "Plan gate"). frodo-lib#783 was complexity low and risk high, went straight to the coding agent
@@ -62,9 +63,11 @@ test('plan triage: the description says when approval is added', () => {
 
 // ---- Plan approval resume ---------------------------------------------------------------------
 
-test('resume workflow: starts only for the approval label and passes the actor to the script', () => {
-  const yml = read('workflows/plan-approval-resume.yml');
-  assert.match(yml, /if: \(vars\.ISSUE_CONCIERGE_PAUSED != 'true' && vars\.CONCIERGE_PAUSED != 'true' \|\| github\.event_name == 'workflow_dispatch'\) && \(github\.event_name != 'issues' \|\| github\.event\.label\.name == 'plan-approval-required'\) && !contains\(github\.event\.issue\.labels\.\*\.name, 'no-auto-processing'\)/);
+test('resume handler: starts only for the approval label and passes the actor to the script', () => {
+  const yml = handlerText('plan-approval-resume');
+  // the start term comes first (the removal of a label, or the run by hand of this handler), and the condition of the old workflow follows it
+  assert.match(jobCondition('plan-approval-resume'), /^\(github\.event_name == 'workflow_dispatch' && inputs\.handler == 'plan-approval-resume' && inputs\.issue_number != '' && !inputs\.dry_run \|\| github\.event_name == 'issues' && github\.event\.action == 'unlabeled'\) && /);
+  assert.match(jobCondition('plan-approval-resume'), /&& \(vars\.ISSUE_CONCIERGE_PAUSED != 'true' && vars\.CONCIERGE_PAUSED != 'true' \|\| github\.event_name == 'workflow_dispatch'\) && \(github\.event_name != 'issues' \|\| github\.event\.label\.name == 'plan-approval-required'\) && !contains\(github\.event\.issue\.labels\.\*\.name, 'no-auto-processing'\)$/);
   assert.match(yml, /ACTOR: \$\{\{ github\.actor \}\}/);
 });
 

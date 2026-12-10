@@ -1,14 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { entryJob, entryText, fieldOf, scalarOf, groupOf, handlerText, jobCondition } from './entry-workflow.mjs';
 
-// Reporter notify (docs/multi-phase-design.md, "Split-repo routing"): the plain workflow, the
-// issue worker's instruction that goes with it, and the documentation that carries the design.
+// Reporter notify (docs/multi-phase-design.md, "Split-repo routing"): the handler (a job of the
+// entry workflow), the issue worker's instruction that goes with it, and the documentation that carries the design.
 
 const REPO = new URL('..', import.meta.url);
 const read = (p) => fs.readFileSync(new URL(p, REPO), 'utf8');
 const flat = (s) => s.replace(/\s+/g, ' ');
-const yml = read('workflows/reporter-notify.yml');
+const yml = handlerText('reporter-notify');
 const code = yml.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
 const script = read('scripts/reporter-notify.mjs');
 const worker = read('workflows/issue-worker.md');
@@ -18,29 +19,31 @@ const deployment = flat(read('docs/deployment.md'));
 // The link notice (2026-10-24, frodo-lib#803 to #806): the workflow starts when a linked issue is
 // created, not only when it asks for information, and only for issues that have a Reported from line.
 test('workflow: runs for a linked issue when it is opened or gets one of three labels, or by hand', () => {
-  assert.match(code, /^name: "Issue Concierge 1d ▸ Reporter Notify"$/m);
-  assert.match(code, /^  issues:\n    types: \[opened, labeled\]$/m);
-  assert.match(code, /^  workflow_dispatch:\n    inputs:\n      issue_number:/m);
-  const cond = code.match(/^    if: (.+)$/m);
-  assert.ok(cond, 'job condition not found');
-  assert.match(cond[1], /github\.event_name == 'workflow_dispatch'/);
-  assert.match(cond[1], /github\.event\.issue\.state == 'open'/);
-  assert.match(cond[1], /github\.event\.issue\.pull_request == null/);
-  assert.match(cond[1], /contains\(github\.event\.issue\.body, 'Reported from '\)/, 'only issues that have a link line');
-  assert.match(cond[1], /github\.event\.action == 'opened'/);
+  assert.equal(scalarOf(fieldOf(entryJob('reporter-notify'), 'name')), '"Reporter Notify"');
+  const cond = [jobCondition('reporter-notify')];
+  const term = cond[0].split(') && ')[0];
+  assert.match(term, /github\.event_name == 'issues' && contains\(fromJSON\('\["opened","labeled"\]'\), github\.event\.action\)/);
+  assert.match(term, /github\.event_name == 'workflow_dispatch' && inputs\.handler == 'reporter-notify' && inputs\.issue_number != ''/);
+  assert.ok(cond[0], 'job condition not found');
+  assert.match(cond[0], /github\.event_name == 'workflow_dispatch'/);
+  assert.match(cond[0], /github\.event\.issue\.state == 'open'/);
+  assert.match(cond[0], /github\.event\.issue\.pull_request == null/);
+  assert.match(cond[0], /contains\(github\.event\.issue\.body, 'Reported from '\)/, 'only issues that have a link line');
+  assert.match(cond[0], /github\.event\.action == 'opened'/);
   for (const label of ['plan-approval-required', 'issue-worker-ready', 'needs-info']) {
-    assert.ok(cond[1].includes(`github.event.label.name == '${label}'`), `starts on ${label}`);
+    assert.ok(cond[0].includes(`github.event.label.name == '${label}'`), `starts on ${label}`);
   }
   // No other label starts it: a linked issue collects a dozen label events in its first minutes.
-  assert.equal((cond[1].match(/github\.event\.label\.name ==/g) || []).length, 3);
+  assert.equal((cond[0].match(/github\.event\.label\.name ==/g) || []).length, 3);
 });
 
 test('workflow: no LLM, no secret, least permissions, one script', () => {
-  assert.match(code, /^permissions:\n  contents: read\n  issues: write$/m);
+  const job = entryJob('reporter-notify');
+  assert.equal(fieldOf(job, 'permissions').lines.join('\n'), '    permissions:\n      contents: read\n      issues: write');
   assert.doesNotMatch(code, /secrets\./);
   assert.match(code, /GH_TOKEN: \$\{\{ github\.token \}\}/);
   assert.match(code, /run: node \.github\/scripts\/reporter-notify\.mjs/);
-  assert.match(code, /^concurrency:\n  group: reporter-notify-/m);
+  assert.match(groupOf(job), /format\('reporter-notify-\{0\}'/);
 });
 
 test('script: reads with GET, and its only write is a comment on the issue (the link notice and the request notice share it)', () => {
@@ -73,17 +76,17 @@ test('issue worker: requests stand alone and carry no @handle; the system tells 
   assert.match(s, /the person who reported it is told separately by the system\. Do not try to do that yourself, and do not name that person\./);
 });
 
-test('manifest and docs list the workflow and its script', () => {
+test('manifest and docs list the entry workflow and the script of the handler', () => {
   const aw = read('aw.yml');
-  assert.match(aw, /^  - workflows\/reporter-notify\.yml$/m);
+  assert.match(aw, /^  - workflows\/issue-concierge\.yml$/m);
+  assert.doesNotMatch(aw, /^  - workflows\/reporter-notify\.yml$/m, 'the handler is a job, not a file');
   assert.match(aw, /^  - scripts\/reporter-notify\.mjs$/m);
-  assert.match(read('README.md'), /reporter-notify\.yml/);
   assert.match(read('README.md'), /reporter-notify\.mjs/);
-  assert.match(deployment, /\| `workflows\/reporter-notify\.yml` \| `\.github\/workflows\/reporter-notify\.yml` \|/);
+  assert.match(deployment, /\| `workflows\/issue-concierge\.yml` \| `\.github\/workflows\/issue-concierge\.yml` \(the job `reporter-notify`; the file is installed once for every handler\) \|/);
   assert.match(deployment, /\| `scripts\/reporter-notify\.mjs` \| `\.github\/scripts\/reporter-notify\.mjs` \|/);
   assert.match(deployment, /It imports `janitor\.mjs` and `opt-out\.mjs`, so install those too\. It needs no secret/);
   assert.match(deployment, /confirm that one comment on the linked issue mentions the reporter and points at the request/);
-  assert.match(design, /\| `Issue Concierge 1d ▸ Reporter Notify` \| a linked issue is opened, or `plan-approval-required`, `issue-worker-ready` or `needs-info` is applied to it/);
+  assert.match(design, /\| `reporter-notify` \| a linked issue is opened, or `plan-approval-required`, `issue-worker-ready` or `needs-info` is applied to it/);
 });
 
 test('design: why a workflow and not the model, and every rule that makes the mention safe', () => {

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { entryJob, entryText, fieldOf, scalarOf, groupOf, mapOf, handlerText, jobCondition } from './entry-workflow.mjs';
 
 // Stalled issue sweep (docs/multi-phase-design.md, "Stalled issues", decision 0030): the plain workflow, the script
 // that does the one thing it may do, and where it is installed and documented. The behaviour is in
@@ -14,27 +15,32 @@ import fs from 'node:fs';
 const REPO = new URL('..', import.meta.url);
 const read = (p) => fs.readFileSync(new URL(p, REPO), 'utf8');
 const flat = (s) => s.replace(/\s+/g, ' ');
-const yml = read('workflows/stalled-issue-sweep.yml');
+const yml = handlerText('stalled-issue-sweep');
 const code = yml.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
 const script = read('scripts/stalled-issue-sweep.mjs');
 const design = flat(read('docs/multi-phase-design.md'));
 const deployment = flat(read('docs/deployment.md'));
 
 test('workflow: starts hourly and by hand, and by nothing that happens to an issue', () => {
-  assert.match(code, /^name: "Issue Concierge 1e ▸ Stalled Issue Sweep"$/m);
-  assert.match(code, /^ {2}schedule:\n {4}- cron: '47 \* \* \* \*'$/m);
-  assert.match(code, /^ {2}workflow_dispatch:\n {4}inputs:\n {6}issue_number:/m);
-  assert.match(code, /^ {6}dry_run:\n(?: {8}.*\n)*? {8}type: boolean/m);
-  const triggers = code.match(/^on:\n((?: {2,}.*\n|\n)+)/m)[1];
-  assert.doesNotMatch(triggers, /^ {2}(issues|issue_comment|pull_request|pull_request_target):/m, 'a sweep is not started by events');
+  const job = entryJob('stalled-issue-sweep');
+  assert.equal(scalarOf(fieldOf(job, 'name')), '"Stalled Issue Sweep"');
+  const term = jobCondition('stalled-issue-sweep').split(') && ')[0];
+  assert.match(term, /github\.event_name == 'schedule' && github\.event\.schedule == '47 \* \* \* \*'/);
+  assert.match(term, /github\.event_name == 'workflow_dispatch' && inputs\.handler == 'stalled-issue-sweep'/);
+  assert.doesNotMatch(term, /inputs\.issue_number/, 'one issue or all of them: the number is optional');
+  const on = entryText().match(/^on:\n((?: {2,}.*\n|\n)+)/m)[1];
+  assert.match(on, /^ {6}dry_run:\n(?: {8}.*\n)*? {8}type: boolean/m);
+  assert.deepEqual([...term.matchAll(/github\.event_name == '([a-z_]+)'/g)].map((m) => m[1]), ['workflow_dispatch', 'schedule'], 'a sweep is not started by events');
 });
 
 test('workflow: no LLM, reads with the workflow token, writes the one label with the signal token', () => {
-  assert.match(code, /^permissions:\n {2}contents: read\n {2}issues: read\n {2}pull-requests: read$/m, 'no write permission: the writes use the signal token');
+  assert.equal(fieldOf(entryJob('stalled-issue-sweep'), 'permissions').lines.join('\n'), '    permissions:\n      contents: read\n      issues: read\n      pull-requests: read', 'no write permission: the writes use the signal token');
   assert.match(code, /GH_TOKEN: \$\{\{ github\.token \}\}/);
   assert.match(code, /SIGNAL_TOKEN: \$\{\{ secrets\.SIGNAL_TOKEN \}\}/);
   assert.match(code, /run: node \.github\/scripts\/stalled-issue-sweep\.mjs/);
-  assert.match(code, /^concurrency:\n {2}group: stalled-issue-sweep\n {2}cancel-in-progress: false$/m);
+  const job = entryJob('stalled-issue-sweep');
+  assert.match(groupOf(job), /&& 'stalled-issue-sweep'\s*\|\| format\('stalled-issue-sweep-skipped-\{0\}', github\.run_id\)/);
+  assert.equal(mapOf(fieldOf(job, 'concurrency'))['cancel-in-progress'], 'false');
   assert.doesNotMatch(code, /copilot|gh-aw|engine:/i);
 });
 
@@ -57,22 +63,26 @@ test('script: skips an opted-out item and never starts the issue worker', () => 
 
 test('installed by the updater and documented where an operator looks', () => {
   const aw = read('aw.yml');
-  assert.match(aw, /^ {2}- workflows\/stalled-issue-sweep\.yml$/m);
+  assert.match(aw, /^ {2}- workflows\/issue-concierge\.yml$/m);
+  assert.doesNotMatch(aw, /^ {2}- workflows\/stalled-issue-sweep\.yml$/m, 'the handler is a job, not a file');
   assert.match(aw, /^ {2}- scripts\/stalled-issue-sweep\.mjs$/m);
-  assert.match(read('README.md'), /stalled-issue-sweep\.yml/);
   assert.match(read('README.md'), /stalled-issue-sweep\.mjs/);
   assert.match(deployment, /### Stalled issue sweep/);
-  assert.match(deployment, /\| `workflows\/stalled-issue-sweep\.yml` \| `\.github\/workflows\/stalled-issue-sweep\.yml` \|/);
+  assert.match(deployment, /\| `workflows\/issue-concierge\.yml` \| `\.github\/workflows\/issue-concierge\.yml` \(the job `stalled-issue-sweep`; the file is installed once for every handler\) \|/);
   assert.match(deployment, /\| `scripts\/stalled-issue-sweep\.mjs` \| `\.github\/scripts\/stalled-issue-sweep\.mjs` \|/);
   assert.match(deployment, /\[ \] Stalled issue sweep installed/);
-  assert.match(design, /\| `Issue Concierge 1e ▸ Stalled Issue Sweep` \| hourly, and on demand for one issue or all of them \|/);
+  assert.match(design, /\| `stalled-issue-sweep` \| hourly, and on demand for one issue or all of them \|/);
   assert.match(design, /## Stalled issues/);
 });
 
-test('decision 0030 records it, and the index lists it', () => {
-  const record = read('docs/decisions/0030-a-stalled-issue-is-given-the-gate-label-again-by-code.md');
-  assert.match(record, /^ {2}- workflows\/stalled-issue-sweep\.yml$/m);
+test('decision 0050 records it, in place of 0030, and the index lists both', () => {
+  const record = read('docs/decisions/0050-a-stalled-issue-is-given-the-gate-label-again-by-code.md');
+  assert.match(record, /^ {2}- workflows\/issue-concierge\.yml$/m);
+  assert.match(record, /^supersedes:\n {2}- 0030$/m);
   assert.match(record, /The hold `plan-approval-required` is not evidence/);
   assert.match(record, /never touches a hold, never posts a comment, never starts the issue worker/);
-  assert.match(read('docs/decisions/README.md'), /\| 0030 \| \[A stalled issue is given the gate label again by code\]\(0030-a-stalled-issue-is-given-the-gate-label-again-by-code\.md\) \|/);
+  assert.match(read('docs/decisions/0030-a-stalled-issue-is-given-the-gate-label-again-by-code.md'), /^status: (accepted|superseded by 0050)$/m);
+  const index = read('docs/decisions/README.md');
+  assert.match(index, /\| 0030 \| \[A stalled issue is given the gate label again by code\]\(0030-a-stalled-issue-is-given-the-gate-label-again-by-code\.md\) \| (accepted|superseded by 0050) \|/);
+  assert.match(index, /\| 0050 \| \[A stalled issue is given the gate label again by code\]\(0050-a-stalled-issue-is-given-the-gate-label-again-by-code\.md\) \| (proposed|accepted) \|/);
 });

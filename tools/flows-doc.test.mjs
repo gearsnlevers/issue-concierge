@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadScenarios } from './e2e/run.mjs';
+import { ENTRY_FILE, HANDLERS, jobsOfHandler } from './entry-workflow.mjs';
 
 // docs/flows.md lists what the Concierge does: the flows, and the workflows that carry them out. docs/e2e.md numbers the live
 // scenarios, and the README lists the flows and the files. A list that is written by hand goes stale (the README tree had lost
@@ -18,20 +19,26 @@ const section = (md, heading) => {
   assert.ok(at >= 0, `"${heading}" section not found`);
   return md.slice(at + 1).split(/\n## /)[0];
 };
-/** The rows of the first table of a section, as arrays of trimmed cells, without the header. */
-const rowsOf = (md, heading) => {
-  const lines = section(md, heading).split('\n').filter((l) => l.startsWith('|'));
-  assert.ok(lines.length > 2, `no table in "${heading}"`);
+/** The rows of the `index`th table of a section (0 is the first), as arrays of trimmed cells, without the header. */
+const rowsOf = (md, heading, index = 0) => {
+  const tables = [];
+  for (const l of section(md, heading).split('\n')) {
+    if (l.startsWith('|')) (tables.at(-1)?.open ? tables.at(-1) : tables[tables.push({ open: true, lines: [] }) - 1]).lines.push(l);
+    else if (tables.at(-1)) tables.at(-1).open = false;
+  }
+  const lines = tables[index]?.lines ?? [];
+  assert.ok(lines.length > 2, `no table ${index} in "${heading}"`);
   return lines.slice(2).map((l) => l.replace(/^\|\s*/, '').replace(/\s*\|\s*$/, '').split(/\s+\|\s+/).map((c) => c.trim()));
 };
 const numbers = (cell) => (/^none$/i.test(cell.trim()) ? [] : cell.split(',').map((n) => Number(n.trim())));
-const codes = (cell) => (cell.trim() === 'all' ? 'all' : cell.split(',').map((c) => c.trim()));
+const codes = (cell) => (cell.trim() === 'all' ? 'all' : cell.split(',').map((c) => c.trim().replace(/`/g, '')));
 
 const flowsMd = read('docs/flows.md');
 const e2eMd = read('docs/e2e.md');
 const readme = read('README.md');
 const flows = rowsOf(flowsMd, 'Flows').map(([n, name, what, workflows, scenarios]) => ({ n: Number(n), name, what, workflows: codes(workflows), scenarios: numbers(scenarios) }));
 const workflows = rowsOf(flowsMd, 'Workflows').map(([code, name, file, kind, when, flowCell]) => ({ code, name, file: file.replace(/`/g, ''), kind, when, flows: numbers(flowCell) }));
+const handlers = rowsOf(flowsMd, 'Workflows', 1).map(([handler, jobs, when, flowCell]) => ({ code: handler.replace(/`/g, ''), jobs: jobs.split(',').map((j) => j.trim().replace(/`/g, '')), when, flows: numbers(flowCell) }));
 const scenarios = loadScenarios();
 
 // ------------------------------------------------------------------ the flows
@@ -54,9 +61,9 @@ test('the README lists the same flows, in the same order, under "What it does"',
 
 // ------------------------------------------------------------------ the workflows
 
-test('every workflow file has one row, with its own code and name, its kind, and in the order the workflows run', () => {
-  const onDisk = files('workflows');
-  assert.deepEqual(workflows.map((w) => w.file).sort(), onDisk, 'the table lists exactly the files of workflows/');
+test('every workflow file but the entry has one row, with its own code and name, its kind, and in the order the workflows run', () => {
+  const onDisk = files('workflows').filter((f) => f !== ENTRY_FILE);
+  assert.deepEqual(workflows.map((w) => w.file).sort(), onDisk, 'the table lists exactly the files of workflows/ that are not the entry workflow');
   for (const w of workflows) {
     const name = read(`workflows/${w.file}`).match(/^name: "?(.*?)"?\s*$/m)[1];
     assert.equal(`Issue Concierge ${w.code} ${w.name}`.replace(' ▸ ', ' '), name.replace(' ▸ ', ' '), `${w.file}: code and name`);
@@ -68,8 +75,16 @@ test('every workflow file has one row, with its own code and name, its kind, and
   assert.equal(new Set(order).size, order.length, 'codes are unique');
 });
 
-test('flows and workflows name each other: a flow lists the workflows it uses and each of those lists the flow', () => {
-  const byCode = new Map(workflows.map((w) => [w.code, w]));
+test('the handlers are the jobs of the entry workflow: one row each, in the order of the file, with the ids of its jobs, and starting when its job does', () => {
+  assert.deepEqual(handlers.map((h) => h.code), HANDLERS);
+  for (const h of handlers) {
+    assert.deepEqual(h.jobs, jobsOfHandler(h.code).map((j) => j.id), `${h.code}: the jobs of the handler`);
+    assert.equal(/by hand/.test(h.when), true, `${h.code}: every handler can be started by hand`);
+  }
+});
+
+test('flows and workflows name each other: a flow lists the workflows and handlers it uses and each of those lists the flow', () => {
+  const byCode = new Map([...workflows, ...handlers].map((w) => [w.code, w]));
   for (const f of flows) {
     if (f.workflows === 'all') continue;
     for (const c of f.workflows) {

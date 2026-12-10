@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { entryJob, entryText, fieldOf, scalarOf, groupOf, mapOf, handlerText, jobCondition } from './entry-workflow.mjs';
 
-// Route back (docs/multi-phase-design.md, "Routing back", decision 0031): the plain workflow, the script that does the
+// Route back (docs/multi-phase-design.md, "Routing back", decision 0051): the handler (a job of the entry workflow), the script that does the
 // one thing it may do, the prompts that hand findings from one repository's worker to the other's, and where it is
 // installed and documented. What the script decides is pinned in scripts/route-back.test.mjs.
 //
@@ -21,27 +22,32 @@ const parts = (md) => {
 };
 /** What the agent sees: the body with HTML comments removed, as gh-aw renders it. */
 const rendered = (md) => parts(md).body.replace(/<!--[\s\S]*?-->/g, '');
-const yml = read('workflows/route-back.yml');
+const yml = handlerText('route-back');
 const code = yml.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
 const script = read('scripts/route-back.mjs');
 const design = flat(read('docs/multi-phase-design.md'));
 const deployment = flat(read('docs/deployment.md'));
 
 test('workflow: started by hand and by nothing else, for one open canonical issue, with a dry run', () => {
-  assert.match(code, /^name: "Issue Concierge 4g ▸ Route Back"$/m);
-  assert.match(code, /^on:\n {2}workflow_dispatch:\n {4}inputs:\n {6}issue_number:\n(?: {8}.*\n)*? {8}required: true\n/m);
-  assert.match(code, / {6}dry_run:\n(?: {8}.*\n)*? {8}type: boolean\n {8}default: false\n/);
-  const triggers = code.match(/^on:\n((?: {2,}.*\n|\n)+)/m)[1];
-  assert.doesNotMatch(triggers, /^ {2}(issues|issue_comment|schedule|pull_request|push):/m, 'moving work to another repository is a maintainer\'s act (record 0005)');
+  const job = entryJob('route-back');
+  assert.equal(scalarOf(fieldOf(job, 'name')), '"Route Back"');
+  // the term has one alternative: the run by hand of this handler, and it needs the issue number
+  assert.equal(jobCondition('route-back'), "(github.event_name == 'workflow_dispatch' && inputs.handler == 'route-back' && inputs.issue_number != '')");
+  const on = entryText().match(/^on:\n((?: {2,}.*\n|\n)+)/m)[1];
+  assert.match(on, / {6}issue_number:\n(?: {8}.*\n)*? {8}required: false\n/, 'the input is shared by the handlers, so the job refuses to start without it');
+  assert.match(on, / {6}dry_run:\n(?: {8}.*\n)*? {8}type: boolean\n {8}default: false\n/);
+  assert.doesNotMatch(jobCondition('route-back'), /issues|issue_comment|schedule|pull_request|push/, 'moving work to another repository is a maintainer\'s act (record 0005)');
 });
 
 test('workflow: no LLM; the workflow token writes to this repository, the generated token to the other one', () => {
+  const job = entryJob('route-back');
   assert.doesNotMatch(code, /copilot|gh-aw|engine:/i);
-  assert.match(code, /^permissions:\n {2}contents: read\n {2}issues: write$/m);
+  assert.equal(fieldOf(job, 'permissions').lines.join('\n'), '    permissions:\n      contents: read\n      issues: write');
   assert.equal((yml.match(/# concierge:cross-repo-env/g) ?? []).length, 1, 'one marker, in the step environment');
   assert.doesNotMatch(code, /secrets\./, 'a secret name in the source would be the same in every deployment');
   assert.match(yml, /GH_TOKEN: \$\{\{ github\.token \}\}\n(?: {10}.*\n)*? {10}# concierge:cross-repo-env\n {8}run:/);
-  assert.match(code, /^concurrency:\n {2}group: route-back-\$\{\{ inputs\.issue_number \}\}\n {2}cancel-in-progress: false$/m);
+  assert.match(groupOf(job), /&& format\('route-back-\{0\}', inputs\.issue_number\)\s*\|\| format\('route-back-skipped-\{0\}', github\.run_id\)/);
+  assert.equal(mapOf(fieldOf(job, 'concurrency'))['cancel-in-progress'], 'false');
   assert.match(code, /run: node \.github\/scripts\/route-back\.mjs \$\(\[ "\$DRY_RUN" = "true" \] && echo --dry-run\)/);
 });
 
@@ -67,26 +73,30 @@ test('script: the canonical issue is closed after every other step', () => {
 
 test('installed by the updater and documented where an operator looks', () => {
   const aw = read('aw.yml');
-  assert.match(aw, /^ {2}- workflows\/route-back\.yml$/m);
+  assert.match(aw, /^ {2}- workflows\/issue-concierge\.yml$/m);
+  assert.doesNotMatch(aw, /^ {2}- workflows\/route-back\.yml$/m, 'the handler is a job, not a file');
   assert.match(aw, /^ {2}- scripts\/route-back\.mjs$/m);
   assert.match(aw, /^ {2}- scripts\/related-repo-closer\.mjs$/m, 'what route-back imports');
-  assert.match(read('README.md'), /route-back\.yml/);
   assert.match(read('README.md'), /route-back\.mjs/);
   assert.match(deployment, /### Route back/);
-  assert.match(deployment, /\| `workflows\/route-back\.yml` \| `\.github\/workflows\/route-back\.yml` \|/);
+  assert.match(deployment, /\| `workflows\/issue-concierge\.yml` \| `\.github\/workflows\/issue-concierge\.yml` \(the job `route-back`; the file is installed once for every handler\) \|/);
   assert.match(deployment, /\| `scripts\/route-back\.mjs` \| `\.github\/scripts\/route-back\.mjs` \|/);
   assert.match(deployment, /\[ \] Route back installed where there is a `related-repos\.md`/);
-  assert.match(design, /\| `Issue Concierge 4g ▸ Route Back` \|/);
+  assert.match(design, /\| `route-back` \| by hand, for the canonical issue of a link whose work belongs in the original's repository after all \|/);
   assert.match(design, /## Routing back/);
   assert.match(design, /\*\*What travels with a link\.\*\*/);
 });
 
-test('decision 0031 records it and the index lists it', () => {
-  const record = read('docs/decisions/0031-the-work-of-a-link-is-routed-back-by-one-explicit-act.md');
-  assert.match(record, /^ {2}- workflows\/route-back\.yml$/m);
+test('decision 0051 records it, in place of 0031, and the index lists both', () => {
+  const record = read('docs/decisions/0051-the-work-of-a-link-is-routed-back-by-one-explicit-act.md');
+  assert.match(record, /^ {2}- workflows\/issue-concierge\.yml$/m);
+  assert.match(record, /^supersedes:\n {2}- 0031$/m);
   assert.match(record, /Nothing starts it by itself/);
   assert.match(record, /Workers hand findings to each other in text, as leads and never as facts\./);
-  assert.match(read('docs/decisions/README.md'), /\| 0031 \| \[The work of a link is routed back by one explicit act\]\(0031-the-work-of-a-link-is-routed-back-by-one-explicit-act\.md\) \|/);
+  assert.match(read('docs/decisions/0031-the-work-of-a-link-is-routed-back-by-one-explicit-act.md'), /^status: (accepted|superseded by 0051)$/m);
+  const index = read('docs/decisions/README.md');
+  assert.match(index, /\| 0031 \| \[The work of a link is routed back by one explicit act\]\(0031-the-work-of-a-link-is-routed-back-by-one-explicit-act\.md\) \| (accepted|superseded by 0051) \|/);
+  assert.match(index, /\| 0051 \| \[The work of a link is routed back by one explicit act\]\(0051-the-work-of-a-link-is-routed-back-by-one-explicit-act\.md\) \| (proposed|accepted) \|/);
 });
 
 // ---------------------------------------------------------------- what the workers hand to each other

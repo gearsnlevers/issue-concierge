@@ -6,7 +6,7 @@ import { triggersOf, workflowFiles } from '../tools/workflow-starts.mjs';
 
 // The reader that tells a deployment which of its workflow files declare `pull_request_target`, which GitHub blocks in a public
 // repository without an Actions event policy. It must find the event where it is declared and nowhere else: the dependency
-// watch says the word in a comment inside its `on:` and in an `if:`, and a description or a `run:` may say it too.
+// watch (now a job of the entry workflow) says the word in a comment inside its `on:` and in an `if:`, and a description or a `run:` may say it too.
 
 const read = (file) => fs.readFileSync(new URL(`../workflows/${file}`, import.meta.url), 'utf8');
 
@@ -14,7 +14,7 @@ test('every workflow the Concierge delivers can be read, and the reader finds th
   // The gh-aw options that sit under `on:` of a definition next to the events. tools/workflow-starts.mjs knows the events by name and skips these.
   const options = new Set(['permissions', 'roles', 'steps']);
   const files = workflowFiles();
-  assert.equal(files.length, 22, 'the workflows/ folder as this test was written; a new file is read here too');
+  assert.equal(files.length, 10, 'the workflows/ folder as this test was written; a new file is read here too');
   for (const file of files) {
     const events = declaredEvents(read(file), file);
     assert.ok(events, `${file}: its on: can be read`);
@@ -22,9 +22,9 @@ test('every workflow the Concierge delivers can be read, and the reader finds th
   }
 });
 
-test('exactly four of the delivered files declare pull_request_target: the three plain workflows and the PR triage definition', () => {
+test('exactly two of the delivered files declare pull_request_target: the entry workflow and the PR triage definition', () => {
   const declaring = workflowFiles().filter((file) => declaresPullRequestTarget(read(file), file));
-  assert.deepEqual(declaring, ['dependency-watch.yml', 'janitor.yml', 'pr-ready-signal.yml', 'pr-triage.md']);
+  assert.deepEqual(declaring, ['issue-concierge.yml', 'pr-triage.md']);
 });
 
 test('a block mapping: the events are the keys at the indentation of the first, whatever sits under them', () => {

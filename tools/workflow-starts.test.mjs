@@ -6,6 +6,7 @@ import {
   workflowFiles, stem, isAgent, triggersOf, triggerKeys, fixtureKeys, onMatches, globMatches, jobsOf, readsOutput, jobName, contextOf, plainStarts, agentStarts,
 } from './workflow-starts.mjs';
 import { PAUSE_VARIABLES } from '../scripts/issue-concierge-state.mjs';
+import { ENTRY_FILE, HANDLERS, JOB_ID_OF, beforeTexts, inputsOf } from './entry-workflow.mjs';
 
 // What this pins. For every event in tools/fixtures/workflow-starts.json (an issue opened, a label removed, a comment, a schedule, a run by
 // hand, ...) the table says which jobs of the plain workflows start and which gh-aw agents start. The sets are written out by hand in the
@@ -14,9 +15,10 @@ import { PAUSE_VARIABLES } from '../scripts/issue-concierge-state.mjs';
 // The test says the two are the same, so a change to an `on:` or an `if:` that changes what starts for an event fails here, and a table
 // that was only copied from the code cannot hide it, because a person reads it.
 //
-// What it is for. It is the pin for the step that merges the plain workflows into one entry workflow whose jobs keep each `if:` as it is:
-// that entry has to give the same sets for the same events (without the updater and the deployment check, which stay outside it), and
-// the same table then pins the step that makes the agents callable. Nothing in this file changes a workflow, a script or a prompt.
+// What it is for. It was the pin for the step that merged the plain workflows into one entry workflow whose jobs keep each `if:` as it was, and
+// it stays the pin of the entry: the entry has to give the same sets for the same events (the updater and the deployment check stay outside it),
+// and the same table pins any later step that makes the agents callable. The jobs of the entry are named in the table as the plain workflows
+// were (see JOB_ID_OF in tools/entry-workflow.mjs, the one place that maps a name of the table to the id of a job).
 //
 // How to read the table. A fixture is an event: its `event` and `action`, the fields of the payload that any condition reads, and the
 // repository variables (`vars`) that are set. What it leaves out comes from `defaults`: an open issue by a person with no labels, no
@@ -24,7 +26,7 @@ import { PAUSE_VARIABLES } from '../scripts/issue-concierge-state.mjs';
 // label in the item's labels and an `unlabeled` event has not, as in GitHub's payloads, so `issue.labels` lists the other labels.
 // `starts` names the jobs of the plain workflows that start: the file stem for the first job of a workflow (`janitor` is its job `clean`)
 // and `stem/job` for another (`janitor/assigned`). `agents` names the gh-aw definitions that start. A run by hand is addressed to one
-// workflow (`handler`, today the file stem; in the entry the value of its `handler` input) and starts that workflow only.
+// workflow (`handler`: the file stem; for the handlers it is the value of the input `handler` of the entry) and starts that workflow only.
 //
 // How to add a fixture. Add an object to a group of the table with a `name`, a `note` that says which border it pins, the event, and
 // `starts` and `agents` as you expect them from reading the conditions, not as you copy them from a failure. Run this file: it tells you
@@ -33,8 +35,9 @@ import { PAUSE_VARIABLES } from '../scripts/issue-concierge-state.mjs';
 //
 // What a fixture cannot set, and what is therefore not pinned: the output a job reads from the job it needs (the branches that
 // `commands/delete-branches` waits for; see UNEVALUABLE), what the pre-activation job of an agent reads live (the outcome of its steps,
-// the role of the actor, the rate limit of the issue worker: they count as "not stopped"), secrets, the concurrency groups, and what a
-// script does after its job started. A dispatch input is read by no condition, which one test pins.
+// the role of the actor, the rate limit of the issue worker: they count as "not stopped"), secrets, the concurrency groups (tools/entry-workflow.test.mjs
+// pins those), and what a script does after its job started. The only dispatch inputs a condition reads are `handler` and the two guards of the entry
+// (`issue_number` for the handlers that needed it, `dry_run` for the handlers that had none), which one test pins.
 
 const table = JSON.parse(read('tools/fixtures/workflow-starts.json'));
 const { defaults } = table;
@@ -81,7 +84,7 @@ test('the table is well formed: unique names, a note for every fixture, only fie
     if (f.event === 'schedule' && !f.schedule) bad('no schedule string');
     if (f.event === 'push' && (!f.branch || !Array.isArray(f.changed))) bad('a push has a branch and the changed files');
     if (f.event === 'pull_request' && !Array.isArray(f.changed)) bad('a pull_request has the changed files');
-    if (f.event === 'workflow_dispatch' && !files.map(stem).includes(f.handler)) bad(`the handler ${f.handler} is not a workflow`);
+    if (f.event === 'workflow_dispatch' && ![...files.map(stem), ...HANDLERS].includes(f.handler)) bad(`the handler ${f.handler} is not a workflow`);
     if (f.event !== 'workflow_dispatch' && f.handler) bad('only a run by hand has a handler');
     for (const [key, set] of [['starts', f.starts], ['agents', f.agents]]) {
       if (!Array.isArray(set)) { bad(`${key} is not a list`); continue; }
@@ -125,17 +128,23 @@ test('every job of a plain workflow and every agent starts for at least one even
   assert.deepEqual(agents.map(stem).filter((name) => !startedAgents.has(name)), [], 'agents that no fixture starts');
 });
 
+// The workflows that declare triggers of their own: the agents, the updater and the deployment check by their files, and each handler by the file it had
+// before the entry (tools/fixtures/handlers-before-the-entry), because the `on:` of the entry is the union of theirs (tools/entry-workflow.test.mjs pins that).
+const declaring = [
+  ...files.filter((f) => f !== ENTRY_FILE).map((f) => ({ name: stem(f), agent: isAgent(f), text: read(`workflows/${f}`) })),
+  ...Object.entries(beforeTexts()).map(([name, text]) => ({ name, agent: false, text })),
+];
+
 test('every trigger a workflow declares (event and action, the label of a names filter, schedule string, branch, a run by hand) starts that workflow in some fixture', () => {
   const missing = [];
-  for (const file of files) {
-    const name = stem(file);
-    for (const key of triggerKeys(triggersOf(read(`workflows/${file}`)))) {
+  for (const { name, agent, text } of declaring) {
+    for (const key of triggerKeys(triggersOf(text))) {
       const covered = fixtures.some((f) => {
         const here = key === 'workflow_dispatch' ? f.event === 'workflow_dispatch' && f.handler === name : fixtureKeys(f).includes(key);
-        const set = isAgent(file) ? f.agents : f.starts;
+        const set = agent ? f.agents : f.starts;
         return here && set.some((n) => n === name || n.startsWith(`${name}/`));
       });
-      if (!covered) missing.push(`${file}: ${key}`);
+      if (!covered) missing.push(`${name}: ${key}`);
     }
   }
   assert.deepEqual(missing, [], 'a trigger that no fixture starts a workflow for: add a fixture (see the top of this file)');
@@ -147,14 +156,23 @@ test('the workflows declare exactly these events: another one, such as workflow_
   assert.deepEqual([...declared].sort(), ['issue_comment', 'issues', 'pull_request', 'pull_request_target', 'push', 'release', 'schedule', 'workflow_dispatch']);
 });
 
-test('no condition reads an input of a run by hand, so the same run with or without its inputs, and while paused, starts the same', () => {
-  for (const { file, job } of allJobNames) assert.doesNotMatch(job.condition ?? '', /\binputs\./, `${file}, job ${job.id}`);
-  for (const file of agents) assert.doesNotMatch(frontmatterIf(read(`workflows/${file}`)), /\binputs\./, file);
+test('a condition reads three inputs of a run by hand and no other, and the same run with other inputs starts the same except where a guard says otherwise', () => {
+  // Only the entry reads inputs: `handler` selects the jobs of one handler, `issue_number` is needed by the handlers whose former workflow required it, and
+  // `dry_run` is refused by the handlers that had no such input (a run that asks for no change never makes one). No other file and no agent reads one.
+  const reads = (condition) => [...(condition ?? '').matchAll(/\binputs\.[A-Za-z_]+/g)].map((m) => m[0]);
+  for (const { file, job } of allJobNames.filter((j) => j.file !== ENTRY_FILE)) assert.deepEqual(reads(job.condition), [], `${file}, job ${job.id}`);
+  for (const file of agents) assert.deepEqual(reads(frontmatterIf(read(`workflows/${file}`))), [], file);
+  assert.deepEqual([...new Set(allJobNames.filter((j) => j.file === ENTRY_FILE).flatMap(({ job }) => reads(job.condition)))].sort(), ['inputs.dry_run', 'inputs.handler', 'inputs.issue_number']);
+
+  const before = Object.fromEntries(Object.entries(beforeTexts()).map(([handler, text]) => [handler, inputsOf(text)]));
   for (const f of fixtures.filter((x) => x.event === 'workflow_dispatch')) {
+    const former = before[f.handler];
     for (const vars of [{}, ...PAUSE_VARIABLES.map((name) => ({ [name]: 'true' })), Object.fromEntries(PAUSE_VARIABLES.map((name) => [name, 'true']))]) {
-      for (const inputs of [{}, { issue_number: '99', pr_number: '99', dry_run: 'true' }]) {
+      for (const inputs of [{}, { issue_number: '99', pr_number: '99' }, { issue_number: '99', pr_number: '99', dry_run: 'true' }]) {
         const changed = { ...f, vars, inputs };
-        assert.deepEqual(plainStarts(changed, defaults), f.starts, `${f.name} with ${JSON.stringify({ vars, inputs })}`);
+        // a handler that required issue_number does not start without it, one that had no dry_run does not start with it
+        const stopped = former && ((former.issue_number?.required && !inputs.issue_number) || (!former.dry_run && inputs.dry_run === 'true'));
+        assert.deepEqual(plainStarts(changed, defaults), stopped ? [] : f.starts, `${f.name} with ${JSON.stringify({ vars, inputs })}`);
         assert.deepEqual(agentStarts(changed, defaults), f.agents, `${f.name} with ${JSON.stringify({ vars, inputs })}`);
       }
     }
@@ -165,30 +183,37 @@ test('the conditions read exactly these fields of the context, and the fixtures 
   const READS = [
     'github.event.action', 'github.event.assignee.login', 'github.event.comment.body', 'github.event.comment.user.login', 'github.event.comment.user.type', 'github.event.issue.assignees.*.type',
     'github.event.issue.body', 'github.event.issue.labels.*.name', 'github.event.issue.pull_request', 'github.event.issue.state', 'github.event.issue.user.type', 'github.event.label.name',
-    'github.event.pull_request.head.repo.id', 'github.event.pull_request.labels.*.name', 'github.event.pull_request.merged', 'github.event_name', 'github.repository_id',
-    'needs.clean.result', 'needs.commands.outputs.branches', 'needs.pre_activation.outputs.accepted_result', 'needs.pre_activation.outputs.existing_fix_result',
+    'github.event.pull_request.head.repo.id', 'github.event.pull_request.labels.*.name', 'github.event.pull_request.merged', 'github.event.schedule', 'github.event_name', 'github.repository_id',
+    'inputs.dry_run', 'inputs.handler', 'inputs.issue_number',
+    'needs.commands.outputs.branches', 'needs.janitor.result', 'needs.pre_activation.outputs.accepted_result', 'needs.pre_activation.outputs.existing_fix_result',
     'vars.CONCIERGE_PAUSED', 'vars.ISSUE_CONCIERGE_PAUSED',
   ];
   const conditions = [...allJobNames.map(({ job }) => job.condition).filter(Boolean), ...agents.map((f) => frontmatterIf(read(`workflows/${f}`)))];
   const reads = [...new Set(conditions.flatMap((c) => [...c.matchAll(/\b(?:github|vars|needs|inputs|secrets|env)(?:\.[A-Za-z_*][\w-]*)+/g)].map((m) => m[0])))].sort();
   assert.deepEqual(reads, READS);
-  // the ones a fixture cannot set are the two outputs of steps that read GitHub live (see UNEVALUABLE and the top of this file); `needs.clean.result` is worked out from the job it needs
+  // the ones a fixture cannot set are the two outputs of steps that read GitHub live (see UNEVALUABLE and the top of this file); `needs.janitor.result` is worked out from the job it needs
   assert.deepEqual(reads.filter((r) => r.startsWith('needs.')).filter((r) => r.includes('.outputs.')), ['needs.commands.outputs.branches', 'needs.pre_activation.outputs.accepted_result', 'needs.pre_activation.outputs.existing_fix_result']);
 });
 
 test('the one job whose condition no fixture can set is named, and is the one it is today', () => {
   assert.deepEqual(allJobNames.filter(({ job }) => readsOutput(job)).map((j) => j.name), UNEVALUABLE, 'a job that reads the output of another job needs a decision: pin it here, or make it evaluable');
-  const job = jobsByFile['commands.yml'].find((j) => j.id === 'delete-branches');
+  // Both jobs are in the entry now, so this is where the `needs` is pinned: the second job waits for the first, and starts when the first names branches to delete.
+  const id = JOB_ID_OF['commands/delete-branches'];
+  const job = jobsByFile[ENTRY_FILE].find((j) => j.id === id);
   assert.deepEqual(job.needs, ['commands']);
-  assert.equal(job.condition, "${{ needs.commands.outputs.branches != '' }}", 'it starts after the commands job when that job names branches to delete');
+  assert.ok(jobsByFile[ENTRY_FILE].some((j) => j.id === 'commands'), 'the job it needs is in the same file');
+  assert.match(job.condition, /&& needs\.commands\.outputs\.branches != ''$/, 'it starts after the commands job when that job names branches to delete');
+  assert.equal(job.condition.replace(/ && needs\.commands\.outputs\.branches != ''$/, ''), jobsByFile[ENTRY_FILE].find((j) => j.id === 'commands').condition.match(/^\(.*?\) && /)[0].replace(/ && $/, ''), 'and for the events of the commands handler only');
   assert.deepEqual(fixtures.filter((f) => f.starts.includes('commands/delete-branches')).map((f) => f.name), [], 'no fixture can say it starts');
 });
 
-test('the first job of a plain workflow is known by the file stem, the others by stem/job', () => {
+test('the first job of a plain workflow is known by the file stem, the others by stem/job; the jobs of the entry by the map of the entry', () => {
   assert.deepEqual(allJobNames.map((j) => j.name), [
-    'agent-start-watch', 'check-deployment', 'commands', 'commands/delete-branches', 'dependency-watch', 'issue-concierge-updater', 'janitor', 'janitor/held-runs', 'janitor/assigned',
-    'plan-approval-resume', 'pr-ready-signal', 'related-repo-closer', 'reporter-notify', 'route-back', 'spawn-work-items', 'stalled-issue-sweep', 'status', 'waiting-for-release',
+    'check-deployment', 'issue-concierge-updater',
+    'dependency-watch', 'reporter-notify', 'stalled-issue-sweep', 'plan-approval-resume', 'spawn-work-items', 'pr-ready-signal', 'agent-start-watch', 'janitor', 'janitor/held-runs', 'janitor/assigned',
+    'related-repo-closer', 'waiting-for-release', 'route-back', 'status', 'commands', 'commands/delete-branches',
   ]);
+  assert.throws(() => jobName(ENTRY_FILE, [], { id: 'unknown' }), /no name in the table/);
 });
 
 // ------------------------------------------------------------------ the readers
@@ -281,6 +306,7 @@ test('a fixture becomes the context its conditions read: the event label is in t
   assert.equal(pr.github.event.pull_request.merged, true);
   assert.notEqual(pr.github.event.pull_request.head.repo.id, pr.github.repository_id);
   assert.equal(holds('github.event.comment.user.type != \'Bot\'', contextOf({ event: 'issues', action: 'opened' }, defaults)), true, 'an event without a comment reads as null');
-  assert.deepEqual(contextOf({ event: 'workflow_dispatch', handler: 'x', inputs: { n: '1' } }, defaults).github.event, { inputs: { n: '1' } });
+  assert.deepEqual(contextOf({ event: 'workflow_dispatch', handler: 'x', inputs: { n: '1', dry_run: 'true', include_closed: 'false' } }, defaults).inputs, { handler: 'x', n: '1', dry_run: true, include_closed: false }, 'a boolean input is a boolean, and the handler is an input');
+  assert.deepEqual(contextOf({ event: 'issues', action: 'opened' }, defaults).inputs, {}, 'an event that is no run by hand has no inputs');
   assert.equal(contextOf({ event: 'schedule', schedule: '5 * * * *' }, defaults).github.event.schedule, '5 * * * *');
 });
