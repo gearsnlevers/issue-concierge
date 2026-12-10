@@ -3,7 +3,7 @@
 //
 // Supported: string, number, true, false and null literals; property paths with `.*` (an object filter over an
 // array, as in `github.event.issue.labels.*.name`); `!`, `==`, `!=`, `&&`, `||`, parentheses; and the functions
-// contains(), startsWith(), endsWith() and fromJSON(), and cancelled() (false unless the context sets `cancelled`). Anything else throws, so a condition that grows a feature
+// contains(), startsWith(), endsWith(), fromJSON() and format(), and cancelled() (false unless the context sets `cancelled`). Anything else throws, so a condition that grows a feature
 // this file does not know fails loudly instead of being evaluated wrongly.
 //
 // The semantics follow GitHub's: a missing property is null, strings compare without regard to case, null equals
@@ -71,6 +71,14 @@ const FUNCTIONS = {
   startsWith: (s, prefix) => typeof s === 'string' && String(s).toLowerCase().startsWith(String(prefix ?? '').toLowerCase()),
   endsWith: (s, suffix) => typeof s === 'string' && String(s).toLowerCase().endsWith(String(suffix ?? '').toLowerCase()),
   fromJSON: (s) => JSON.parse(s),
+  // format('{0}-{1}', a, b): a value that is null reads as empty, `{{` and `}}` are a brace. A placeholder with no argument throws, as GitHub rejects it.
+  format: (template, ...args) =>
+    String(template).replace(/\{\{|\}\}|\{(\d+)\}/g, (m, n) => {
+      if (m === '{{') return '{';
+      if (m === '}}') return '}';
+      if (Number(n) >= args.length) throw new Error(`format: no argument ${n}`);
+      return args[Number(n)] === null || args[Number(n)] === undefined ? '' : String(args[Number(n)]);
+    }),
 };
 
 /** Evaluate an expression (with or without its `${{ }}` wrapper) against a context such as `{ github: { event: {...} } }`. */

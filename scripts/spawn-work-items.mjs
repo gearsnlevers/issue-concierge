@@ -27,8 +27,8 @@
 // is written with the workflow token and `dependency-required` with SIGNAL_TOKEN, so that the label event starts the
 // dependency watcher.
 //
-// Install: copy workflows/spawn-work-items.yml to .github/workflows/spawn-work-items.yml and scripts/spawn-work-items.mjs
-// to .github/scripts/spawn-work-items.mjs. It imports related-repo-closer.mjs (which imports dependency-watch.mjs,
+// Install: the handler is the job `spawn-work-items` of workflows/issue-concierge.yml (installed once, as
+// .github/workflows/issue-concierge.yml); copy scripts/spawn-work-items.mjs to .github/scripts/spawn-work-items.mjs. It imports related-repo-closer.mjs (which imports dependency-watch.mjs,
 // opt-out.mjs, reporter-notify.mjs and resolution.mjs), so install them too. An issue that carries `no-auto-processing`
 // is left alone.
 import { execFileSync } from 'node:child_process';

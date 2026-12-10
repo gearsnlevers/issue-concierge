@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { handlerText, jobCondition } from './entry-workflow.mjs';
 
 // Both issues of a link carry a label (docs/multi-phase-design.md, "Split-repo routing"; record 0025).
 // `related-repo` marks the original, the issue a reporter filed. Nothing marked the canonical issue, the one in
@@ -11,7 +12,7 @@ import fs from 'node:fs';
 //     it cannot be forgotten, and the issue worker is still not allowed to add it with `add-labels`;
 //   - the related-repo closer starts only for a closed issue that carries it. Before, it started a model run on
 //     every close of an issue not opened by a bot, to look for a `Reported from` line. The `if:` is the guarantee;
-//     a canonical issue opened by hand needs the label too. The closer is a plain workflow now (record 0027);
+//     a canonical issue opened by hand needs the label too. The closer is a plain handler now, a job of the entry workflow (record 0048);
 //     what its script does is pinned in scripts/related-repo-closer.test.mjs and the workflow in
 //     tools/related-repo-closer-workflow.test.mjs.
 // The compiled lock of the issue worker is checked in tools/ci-compile-smoke.sh.
@@ -27,7 +28,7 @@ const split = (md) => {
 const LABEL = 'original-in-related-repo';
 
 const worker = split(read('workflows/issue-worker.md'));
-const closer = read('workflows/related-repo-closer.yml');
+const closer = handlerText('related-repo-closer');
 const requirements = JSON.parse(read('requirements.json'));
 
 test('the manifest declares both link labels, so the updater creates the new one in every deployment', () => {
@@ -54,16 +55,17 @@ test('the issue worker prompt names both labels of the canonical issue and keeps
 });
 
 test('the closer starts only for a closed issue that carries the link label, and still never for a bot', () => {
-  const m = closer.match(/^ {4}if: ([\s\S]*?)(?=^ {4}\S)/m);
-  assert.ok(m, 'the job condition was not found');
+  // the start term of the job (the event, or the run by hand of the handler) comes first, and the condition of the old workflow follows it unchanged
+  const condition = jobCondition('related-repo-closer');
+  assert.ok(condition.startsWith("(github.event_name == 'workflow_dispatch' && inputs.handler == 'related-repo-closer' && inputs.issue_number != '' || github.event_name == 'issues' && github.event.action == 'closed') && "));
   assert.equal(
-    flat(m[1]).trim(),
-    `(vars.ISSUE_CONCIERGE_PAUSED != 'true' && vars.CONCIERGE_PAUSED != 'true' || github.event_name == 'workflow_dispatch') && (github.event_name == 'workflow_dispatch' || (github.event.issue.user.type != 'Bot' && contains(github.event.issue.labels.*.name, '${LABEL}') && !contains(github.event.issue.labels.*.name, 'no-auto-processing')))`
+    condition.split(/^\(.*?\) && (?=\(vars)/)[1],
+    `(vars.ISSUE_CONCIERGE_PAUSED != 'true' && vars.CONCIERGE_PAUSED != 'true' || github.event_name == 'workflow_dispatch') && (github.event_name == 'workflow_dispatch' || (github.event.issue.user.type != 'Bot' && contains(github.event.issue.labels.*.name, '${LABEL}') && !contains(github.event.issue.labels.*.name, 'no-auto-processing')))`,
   );
 });
 
 test('the closer still starts on a closed issue (it must not require an open one)', () => {
-  assert.match(closer, /^on:\n {2}issues:\n {4}types: \[closed\]/m);
+  assert.match(jobCondition('related-repo-closer'), /github\.event_name == 'issues' && github\.event\.action == 'closed'/);
   assert.doesNotMatch(closer, /issue\.state == 'open'/);
 });
 

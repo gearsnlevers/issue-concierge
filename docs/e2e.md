@@ -103,7 +103,7 @@ A scenario is a JSON file in `tools/e2e/scenarios/`. `node tools/e2e/run.mjs --l
   "steps": [
     { "wait": { "timeoutMinutes": 20, "checks": [{ "name": "...", "type": "labels", "include": ["dependency-required"] }] } },
     { "close": "completed", "issue": "dep" },
-    { "dispatch": { "workflow": "dependency-watch.yml", "inputs": { "issue_number": "{{issue.number}}" } } }
+    { "dispatch": { "workflow": "issue-concierge.yml", "inputs": { "handler": "dependency-watch", "issue_number": "{{issue.number}}" } } }
   ]
 }
 ```

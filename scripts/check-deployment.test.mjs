@@ -23,12 +23,12 @@ const out = (over = {}) => ({
 });
 const lock = (config) =>
   `env:\n  GH_AW_SAFE_OUTPUTS_CONFIG: ${JSON.stringify(JSON.stringify(config))}\n  OTHER: x\n`;
-// The closer is a plain workflow: the updater writes the related repository and its secret into its environment.
+// The closer is a job of the entry workflow: the updater writes the related repository and its secret into its environment.
 const closer = (repo = 'rockcarver/frodo-cli', secret = 'FRODO_CLI_ISSUES_TOKEN') =>
   `jobs:\n  close-original:\n    steps:\n      - env:\n          GH_TOKEN: \${{ github.token }}\n          CROSS_REPO: ${repo}\n          CROSS_REPO_TOKEN: \${{ secrets.${secret} }}\n`;
 const healthy = () => ({
   'issue-worker.lock.yml': lock({ create_issue: out(), add_comment: { max: 2 } }),
-  'related-repo-closer.yml': closer(),
+  'issue-concierge.yml': closer(),
 });
 
 test('a fully wired deployment passes', () => {
@@ -73,44 +73,44 @@ test('a disabled safe output and a missing lock file are errors', () => {
   assert.match(checkDeployment(RELATED(), locks).errors.join('\n'), /issue-worker\.lock\.yml: not found/);
 });
 
-// The closer: a plain workflow whose environment the updater generates from related-repos.md.
+// The closer: a job of the entry workflow whose environment the updater generates from related-repos.md.
 
 test('the closer must exist, write to the related repository and use its secret', () => {
   const missing = healthy();
-  delete missing['related-repo-closer.yml'];
-  assert.match(checkDeployment(RELATED(), missing).errors.join('\n'), /related-repo-closer\.yml: not found; rockcarver\/frodo-cli needs it/);
+  delete missing['issue-concierge.yml'];
+  assert.match(checkDeployment(RELATED(), missing).errors.join('\n'), /issue-concierge\.yml: not found; rockcarver\/frodo-cli needs it/);
 
   const wrongRepo = healthy();
-  wrongRepo['related-repo-closer.yml'] = closer('x/y');
+  wrongRepo['issue-concierge.yml'] = closer('x/y');
   const repoErrors = checkDeployment(RELATED(), wrongRepo).errors;
   assert.equal(repoErrors.length, 1);
   assert.match(repoErrors[0], /CROSS_REPO is not rockcarver\/frodo-cli/);
 
   const wrongSecret = healthy();
-  wrongSecret['related-repo-closer.yml'] = closer('rockcarver/frodo-cli', 'SIGNAL_TOKEN');
+  wrongSecret['issue-concierge.yml'] = closer('rockcarver/frodo-cli', 'SIGNAL_TOKEN');
   const secretErrors = checkDeployment(RELATED(), wrongSecret).errors;
   assert.equal(secretErrors.length, 1);
   assert.match(secretErrors[0], /CROSS_REPO_TOKEN does not use the secret FRODO_CLI_ISSUES_TOKEN/);
 
   const neither = healthy();
-  neither['related-repo-closer.yml'] = 'env:\n  GH_TOKEN: x\n';
+  neither['issue-concierge.yml'] = 'env:\n  GH_TOKEN: x\n';
   assert.equal(checkDeployment(RELATED(), neither).errors.length, 2);
 });
 
 test('the newer spelling of the marker, left in a closer, is the same warning to finish', () => {
   const locks = healthy();
-  locks['related-repo-closer.yml'] = 'env:\n  GH_TOKEN: x\n  # issue-concierge:cross-repo-env\n';
+  locks['issue-concierge.yml'] = 'env:\n  GH_TOKEN: x\n  # issue-concierge:cross-repo-env\n';
   const { errors, warnings } = checkDeployment(RELATED(), locks);
   assert.deepEqual(errors, []);
   assert.equal(warnings.length, 1);
   assert.match(warnings[0], /still has the # issue-concierge:cross-repo-env marker/);
-  locks['related-repo-closer.yml'] = 'env:\n  # issue-concierge:cross-repo-env\n  CROSS_REPO: rockcarver/frodo-cli\n  CROSS_REPO_TOKEN: ${{ secrets.CLI_TOKEN }}\n';
+  locks['issue-concierge.yml'] = 'env:\n  # issue-concierge:cross-repo-env\n  CROSS_REPO: rockcarver/frodo-cli\n  CROSS_REPO_TOKEN: ${{ secrets.CLI_TOKEN }}\n';
   assert.deepEqual(checkDeployment(RELATED(), locks).warnings, [], 'a marker beside the generated lines is not a leftover');
 });
 
 test('a closer the previous updater installed, with the marker not yet replaced, is a warning to finish, not an error', () => {
   const locks = healthy();
-  locks['related-repo-closer.yml'] = 'env:\n  GH_TOKEN: x\n  # concierge:cross-repo-env\n';
+  locks['issue-concierge.yml'] = 'env:\n  GH_TOKEN: x\n  # concierge:cross-repo-env\n';
   const { errors, warnings } = checkDeployment(RELATED(), locks);
   assert.deepEqual(errors, []);
   assert.equal(warnings.length, 1);
@@ -119,13 +119,13 @@ test('a closer the previous updater installed, with the marker not yet replaced,
   assert.match(warnings[0], /updates nothing in rockcarver\/frodo-cli/);
 
   // a marker beside a wrong value is a mistake, not a transition
-  locks['related-repo-closer.yml'] = 'env:\n  # concierge:cross-repo-env\n  CROSS_REPO: x/y\n';
+  locks['issue-concierge.yml'] = 'env:\n  # concierge:cross-repo-env\n  CROSS_REPO: x/y\n';
   assert.match(checkDeployment(RELATED(), locks).errors.join('\n'), /CROSS_REPO is not rockcarver\/frodo-cli/);
 });
 
 test('a repository name that only contains the related one is not accepted', () => {
   const locks = healthy();
-  locks['related-repo-closer.yml'] = closer('rockcarver/frodo-cli-fork');
+  locks['issue-concierge.yml'] = closer('rockcarver/frodo-cli-fork');
   assert.match(checkDeployment(RELATED(), locks).errors.join('\n'), /CROSS_REPO is not rockcarver\/frodo-cli/);
 });
 
