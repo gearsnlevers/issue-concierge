@@ -53,11 +53,9 @@ test('the policy names exactly the files of this release that declare pull_reque
   assert.deepEqual(unreadable, [], 'every delivered workflow can be read');
   assert.deepEqual(policy.conditions.workflow_path.include, files);
   assert.deepEqual(files, [
-    '.github/workflows/dependency-watch.yml',
-    '.github/workflows/janitor.yml',
-    '.github/workflows/pr-ready-signal.yml',
+    '.github/workflows/issue-concierge.yml',
     '.github/workflows/pr-triage.lock.yml',
-  ], 'a definition is named by its compiled lock file, which is the file that runs');
+  ], 'the entry workflow holds the three handlers that declared the event as files of their own; a definition is named by its compiled lock file, which is the file that runs');
   assert.deepEqual(policy.conditions.workflow_path.exclude, [], 'the REST reference requires both keys');
   assert.equal(policy.enforcement, 'active');
 });
@@ -76,7 +74,7 @@ test('the policy lists every event, which is every event these files use and the
     const source = desired.has(dest) ? dest : dest.replace(/\.lock\.yml$/, '.md');
     for (const event of declaredEvents(desired.get(source).content.toString('utf8'), source)) if (EVENTS.includes(event)) used.add(event);
   }
-  assert.deepEqual([...used].sort(), ['issues', 'pull_request_target', 'push', 'release', 'schedule', 'workflow_dispatch']);
+  assert.deepEqual([...used].sort(), ['issue_comment', 'issues', 'pull_request_target', 'push', 'release', 'schedule', 'workflow_dispatch']);
   for (const event of used) assert.ok(rules[0].parameters.allowed_events.includes(event), event);
 });
 

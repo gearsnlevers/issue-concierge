@@ -5,7 +5,7 @@
 // related repository that names a secret, the issue worker may create issues
 // there and the related-repo closer may comment, label and close there, with
 // that secret. Reads the compiled .lock.yml of the issue worker and the text of
-// the closer's plain workflow, because they are what runs.
+// the entry workflow, which holds the closer as a job, because they are what runs.
 // It cannot tell whether the secret exists or what the token may do; that is a
 // manual check (docs/deployment.md).
 //
@@ -116,9 +116,10 @@ export const REQUIREMENTS = [{ file: 'issue-worker.lock.yml', outputs: ['create_
 
 /**
  * The plain workflow that writes to a related repository with the environment the updater generates
- * (`CROSS_REPO` and `CROSS_REPO_TOKEN`, from the `# concierge:cross-repo-env` marker).
+ * (`CROSS_REPO` and `CROSS_REPO_TOKEN`, from the `# concierge:cross-repo-env` marker): the entry workflow, whose jobs `related-repo-closer`,
+ * `route-back` and `spawn-work-items` carry the marker, and the updater writes the same lines into each.
  */
-export const CLOSER = 'related-repo-closer.yml';
+export const CLOSER = 'issue-concierge.yml';
 // Both spellings. The delivered workflow keeps the older one until every deployment's updater reads both; a pull request that
 // installed a closer with either line still in it came from an updater that does not know the marker.
 const CLOSER_MARKERS = ['# issue-concierge:cross-repo-env', '# concierge:cross-repo-env'];

@@ -875,6 +875,6 @@ test('a retry closes the agent\'s pull request with the signal token (pull reque
   const source = fs.readFileSync(path.join(HERE, 'commands.mjs'), 'utf8');
   assert.match(source, /closePull: \(number\) => json\('PATCH', `repos\/\$\{repo\}\/pulls\/\$\{number\}`, \{ state: 'closed' \}, signal\)/);
   assert.match(source, /deleteBranch\(branch\) \{\n      this\.branchesToDelete\.push\(branch\);\n    \}/);
-  assert.ok(!/git\/refs/.test(source), 'the job that has contents: write deletes, in workflows/commands.yml');
+  assert.ok(!/git\/refs/.test(source), 'the job that has contents: write deletes, in the job commands-delete-branches of workflows/issue-concierge.yml');
   assert.match(source, /includeClosedPrs:false/, 'the query asks for open pull requests only');
 });

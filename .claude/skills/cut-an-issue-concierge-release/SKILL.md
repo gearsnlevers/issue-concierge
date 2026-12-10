@@ -159,9 +159,9 @@ Read the compiled lock, not the source: a setting that does not take effect show
 The janitor and the deployment check change nothing when told to report only:
 
 ```bash
-gh workflow run janitor.yml -R <owner/repo> -f dry_run=true
+gh workflow run issue-concierge.yml -R <owner/repo> -f handler=janitor -f dry_run=true
 gh workflow run check-deployment.yml -R <owner/repo>
-gh run list -R <owner/repo> --workflow janitor.yml -L 1 --json databaseId,status,conclusion
+gh run list -R <owner/repo> --workflow issue-concierge.yml -L 1 --json databaseId,status,conclusion
 ```
 
 Expect green runs. `check-deployment` ends with `0 error(s), 0 warning(s)` and may print notices (no `AGENTS.md`, no decision records) that are not failures. A janitor dry run that reports held runs it would delete lists them; it deletes nothing.

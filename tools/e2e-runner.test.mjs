@@ -448,7 +448,7 @@ test('the dependency scenario closes the other issue, then starts the watcher fo
   assert.equal(result.status, 'pass', JSON.stringify(result.attempts[0].checks.filter((c) => !c.ok)));
   const [dep, issue] = wd.w.issues;
   assert.match(issue.body, /^Depends on: o\/e2e-lib#1$/m, 'the dependency line names the issue that was filed first');
-  assert.deepEqual(wd.w.dispatches, [{ repo: 'o/e2e-lib', workflow: 'dependency-watch.yml', inputs: { issue_number: String(issue.number) } }]);
+  assert.deepEqual(wd.w.dispatches, [{ repo: 'o/e2e-lib', workflow: 'issue-concierge.yml', inputs: { handler: 'dependency-watch', issue_number: String(issue.number) } }]);
   assert.equal(dep.state_reason, 'not_planned', 'cleanup closes it again after the scenario closed it as completed');
 });
 
