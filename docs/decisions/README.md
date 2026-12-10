@@ -83,3 +83,4 @@ Follow the `record-a-decision` skill. Copy `template.md` to `NNNN-short-title.md
 | 0054 | [The Concierge is paused by a repository variable](0054-the-concierge-is-paused-by-a-repository-variable.md) | accepted |
 | 0055 | [Each repository has a status view of its own, and it tells a reporter from a maintainer by role](0055-each-repository-has-a-status-view-of-its-own-and-it-names-the-reporter-by-role.md) | accepted |
 | 0056 | [A coding agent that did not start is reported, and only a maintainer starts it again](0056-a-coding-agent-that-did-not-start-is-reported-and-only-a-maintainer-starts-it-again.md) | accepted |
+| 0057 | [The related-repo closer trusts the proof of the link, and holds an original whose repository still has work](0057-the-related-repo-closer-holds-an-original-whose-repository-has-open-work.md) | proposed |
