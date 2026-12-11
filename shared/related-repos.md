@@ -43,6 +43,7 @@ When the issue worker decides an issue belongs in a related repository (it decid
 5. When the canonical issue is closed as completed:
    - If `release.requires_consumer_release` is set, the original issue stays open and gets `waiting-for-release`. It closes when a release of this repository includes the fix.
    - Otherwise `related-repo-closer` closes the original issue with a short notice.
+   - A work item that a maintainer split off in the original's repository with Spawn Work Items and that is still open holds the original: it gets one comment and stays open, with no label. Nothing starts `related-repo-closer` again when that work item closes, so a maintainer closes the original or runs it again for the canonical issue.
    - A canonical issue closed as not planned or as a duplicate changes nothing: a maintainer decides what the original says.
 
 The labels `related-repo` and `original-in-related-repo` are internal. Reporters never see or manage them. `related-repo-closer` is a script, not a model: it starts only for a closed issue that carries `original-in-related-repo`, so a canonical issue opened by hand needs that label too.

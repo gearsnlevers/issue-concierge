@@ -74,7 +74,7 @@ Follow the `record-a-decision` skill. Copy `template.md` to `NNNN-short-title.md
 | 0045 | [A maintainer holds the levers of the pipeline](0045-a-maintainer-holds-the-levers-of-the-pipeline.md) | accepted |
 | 0046 | [Split repositories link issues and never transfer them](0046-split-repositories-link-issues-and-never-transfer-them.md) | accepted |
 | 0047 | [Both issues of a link carry a label](0047-both-issues-of-a-link-carry-a-label.md) | accepted |
-| 0048 | [The related-repo closer trusts the proof of the link, not the author of the issue](0048-the-related-repo-closer-trusts-the-proof-of-the-link-not-its-author.md) | accepted |
+| 0048 | [The related-repo closer trusts the proof of the link, not the author of the issue](0048-the-related-repo-closer-trusts-the-proof-of-the-link-not-its-author.md) | superseded by 0057 |
 | 0049 | [The reporter is told how an issue was resolved](0049-the-reporter-is-told-how-an-issue-was-resolved.md) | accepted |
 | 0050 | [A stalled issue is given the gate label again by code](0050-a-stalled-issue-is-given-the-gate-label-again-by-code.md) | accepted |
 | 0051 | [The work of a link is routed back by one explicit act](0051-the-work-of-a-link-is-routed-back-by-one-explicit-act.md) | accepted |
@@ -83,3 +83,4 @@ Follow the `record-a-decision` skill. Copy `template.md` to `NNNN-short-title.md
 | 0054 | [The Concierge is paused by a repository variable](0054-the-concierge-is-paused-by-a-repository-variable.md) | accepted |
 | 0055 | [Each repository has a status view of its own, and it tells a reporter from a maintainer by role](0055-each-repository-has-a-status-view-of-its-own-and-it-names-the-reporter-by-role.md) | accepted |
 | 0056 | [A coding agent that did not start is reported, and only a maintainer starts it again](0056-a-coding-agent-that-did-not-start-is-reported-and-only-a-maintainer-starts-it-again.md) | accepted |
+| 0057 | [The related-repo closer trusts the proof of the link, and holds an original whose repository still has work](0057-the-related-repo-closer-holds-an-original-whose-repository-has-open-work.md) | accepted |
