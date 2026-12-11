@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-09
 decision-makers:
   - maintainers
@@ -13,6 +13,7 @@ issues:
   - gearsnlevers/issue-concierge#89
 supersedes:
   - 0048
+seal: sha256-g1:957df131624d5a3388a087df48daf206b15d45af2f5ed4e94a75393f19434654
 ---
 
 # The related-repo closer trusts the proof of the link, and holds an original whose repository still has work
