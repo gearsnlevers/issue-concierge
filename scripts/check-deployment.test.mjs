@@ -142,6 +142,13 @@ test('gh-aw 1.2: a handler configuration that cannot be read is one error, not a
   assert.equal(readSafeOutputsConfig(handlerLock({ a: 1 }, { b: 2 })).a, 1, 'the handler configuration is not mistaken for the safe-outputs configuration');
 });
 
+test('the compile smoke runs this check on a compiled deployment with a related repository, so a gh-aw that moves the token again is caught in CI', () => {
+  const smoke = fs.readFileSync(new URL('../tools/ci-compile-smoke.sh', import.meta.url), 'utf8');
+  assert.ok(smoke.includes('applyCrossRepo'), 'the deployment is built with the updater\'s own settings for a related repository');
+  assert.ok(smoke.includes('gh aw compile issue-worker'), 'its issue worker is compiled by the pinned gh-aw');
+  assert.ok(smoke.includes('node "$root/scripts/check-deployment.mjs"'), 'and the check runs on it');
+});
+
 test('a disabled safe output and a missing lock file are errors', () => {
   const locks = healthy();
   locks['issue-worker.lock.yml'] = lock({ add_comment: { max: 2 } });

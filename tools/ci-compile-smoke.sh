@@ -218,4 +218,28 @@ for name in plan-triage plan-worker; do
     exit 1
   fi
 done
+# The deployment check (docs/deployment.md, "Deployment check") finds the token of a related repository where gh-aw keeps it:
+# gh-aw v1.2 moved a safe output's github-token out of the safe-outputs configuration into the handler configuration, and the
+# check of every deployment with a related repository failed on the update that brought v1.2.2. Build such a deployment the way
+# the updater does (its own applyCrossRepo, with a related repository that names a secret), compile its issue worker and run
+# the check on it: a gh-aw that moves the token again fails here, not in the update pull request of every deployment.
+dep="$tmp/deployment"
+mkdir -p "$dep/.github/workflows" "$dep/.github/issue-concierge"
+printf 'this: owner/this\n\nrelated:\n  - role: other\n    repo: owner/other\n    secret: OTHER_REPO_ISSUES_TOKEN\n    when: |\n      Anything.\n' > "$dep/.github/issue-concierge/related-repos.md"
+node --input-type=module -e '
+import fs from "node:fs";
+import { pathToFileURL } from "node:url";
+const [root, dep] = process.argv.slice(1);
+const { applyCrossRepo } = await import(pathToFileURL(`${root}/scripts/issue-concierge-updater.mjs`));
+const related = { repo: "owner/other", secret: "OTHER_REPO_ISSUES_TOKEN" };
+for (const name of ["issue-worker.md", "issue-concierge.yml"]) {
+  fs.writeFileSync(`${dep}/.github/workflows/${name}`, applyCrossRepo(fs.readFileSync(`${root}/workflows/${name}`, "utf8"), related));
+}
+' "$root" "$dep"
+git -C "$dep" init -q
+(cd "$dep" && gh aw compile issue-worker 2>&1 | sed 's/^/  /')
+if ! (cd "$dep" && node "$root/scripts/check-deployment.mjs"); then
+  echo "::error::check-deployment fails for a deployment with a related repository compiled with gh-aw $version: the token or the allowed repository of the issue worker is not where the check looks for it"
+  exit 1
+fi
 echo "compiled $count workflow definitions with gh-aw $version"
