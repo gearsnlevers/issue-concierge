@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { checkDecisions, checkDeployment, checkGuidance, checkLegacyFolder, checkPullRequestTarget, checkTemplates, DECISIONS_DIRS, GUIDANCE_FILES, main, readSafeOutputsConfig, TEMPLATE_DIR, WORKFLOW_DIR } from './check-deployment.mjs';
+import { checkDecisions, checkDeployment, checkGuidance, checkLegacyFolder, checkPullRequestTarget, checkTemplates, DECISIONS_DIRS, GUIDANCE_FILES, main, readHandlerConfig, readSafeOutputsConfig, TEMPLATE_DIR, WORKFLOW_DIR } from './check-deployment.mjs';
 
 const RELATED = (secret = 'FRODO_CLI_ISSUES_TOKEN') => `
 this: rockcarver/frodo-lib
@@ -63,6 +63,90 @@ test('the wrong secret is an error', () => {
   const { errors } = checkDeployment(RELATED(), locks);
   assert.equal(errors.length, 1);
   assert.match(errors[0], /create-issue does not use the secret FRODO_CLI_ISSUES_TOKEN/);
+});
+
+// Where the token is. gh-aw before v1.2 wrote a safe output's github-token into the safe-outputs configuration as
+// ${GH_AW_SECRET_NAME} and into the handler configuration as ${{ secrets.NAME }}. gh-aw v1.2 writes it only into the handler
+// configuration (the shapes of a real compiled issue worker, shortened), and the check reads it where the handlers do.
+const handlerLock = (config, handlerConfig) =>
+  `env:\n  GH_AW_SAFE_OUTPUTS_CONFIG: ${JSON.stringify(JSON.stringify(config))}\n  GH_AW_SAFE_OUTPUTS_HANDLER_CONFIG: ${JSON.stringify(JSON.stringify(handlerConfig))}\n  OTHER: x\n`;
+const v12 = (token = '${{ secrets.FRODO_CLI_ISSUES_TOKEN }}', over = {}) => ({
+  config: { add_comment: { max: 2 }, create_issue: { allowed_repos: ['rockcarver/frodo-cli'], max: 1, max_issue_artifacts: 10, ...over } },
+  handler: {
+    add_comment: { max: 2 },
+    create_issue: { allowed_repos: ['rockcarver/frodo-cli'], ...(token ? { 'github-token': token } : {}), max: 1, max_issue_artifacts: 10 },
+  },
+});
+const v12Locks = (shape) => ({ 'issue-worker.lock.yml': handlerLock(shape.config, shape.handler), 'issue-concierge.yml': closer() });
+
+test('gh-aw 1.2: the token is in the handler configuration only, and a fully wired deployment passes', () => {
+  const shape = v12();
+  assert.equal(shape.config.create_issue['github-token'], undefined);
+  assert.deepEqual(checkDeployment(RELATED(), v12Locks(shape)), { errors: [], warnings: [] });
+});
+
+test('gh-aw 1.2: the wrong secret in the handler configuration is an error', () => {
+  const { errors } = checkDeployment(RELATED(), v12Locks(v12('${{ secrets.SIGNAL_TOKEN }}')));
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /issue-worker\.lock\.yml: create-issue does not use the secret FRODO_CLI_ISSUES_TOKEN; set github-token: \$\{\{ secrets\.FRODO_CLI_ISSUES_TOKEN \}\} and recompile/);
+});
+
+test('gh-aw 1.2: no token in either configuration is an error', () => {
+  const { errors } = checkDeployment(RELATED(), v12Locks(v12(null)));
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /create-issue does not use the secret FRODO_CLI_ISSUES_TOKEN/);
+  const noOutput = v12();
+  delete noOutput.handler.create_issue;
+  assert.match(checkDeployment(RELATED(), v12Locks(noOutput)).errors.join('\n'), /create-issue does not use the secret FRODO_CLI_ISSUES_TOKEN/);
+});
+
+test('gh-aw 1.2: the allowed repositories are still read from the safe-outputs configuration', () => {
+  const { errors } = checkDeployment(RELATED(), v12Locks(v12(undefined, { allowed_repos: undefined })));
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /create-issue does not allow rockcarver\/frodo-cli/);
+});
+
+test('gh-aw 1.2: the form the older versions wrote into the safe-outputs configuration is not a token the handlers read', () => {
+  const shape = v12(null, { 'github-token': '${GH_AW_SECRET_FRODO_CLI_ISSUES_TOKEN}' });
+  assert.match(checkDeployment(RELATED(), v12Locks(shape)).errors.join('\n'), /create-issue does not use the secret FRODO_CLI_ISSUES_TOKEN/);
+  const placeholder = v12('${GH_AW_SECRET_FRODO_CLI_ISSUES_TOKEN}');
+  assert.match(checkDeployment(RELATED(), v12Locks(placeholder)).errors.join('\n'), /create-issue does not use the secret FRODO_CLI_ISSUES_TOKEN/);
+});
+
+test('gh-aw before 1.2: both configurations carry the token, and both forms still pass or fail as before', () => {
+  const old = (configToken, handlerToken) => ({
+    config: { create_issue: { allowed_repos: ['rockcarver/frodo-cli'], 'github-token': configToken, max: 1 } },
+    handler: { create_issue: { allowed_repos: ['rockcarver/frodo-cli'], 'github-token': handlerToken, max: 1 } },
+  });
+  const right = ['${GH_AW_SECRET_FRODO_CLI_ISSUES_TOKEN}', '${{ secrets.FRODO_CLI_ISSUES_TOKEN }}'];
+  const wrong = ['${GH_AW_SECRET_SIGNAL_TOKEN}', '${{ secrets.SIGNAL_TOKEN }}'];
+  assert.deepEqual(checkDeployment(RELATED(), v12Locks(old(...right))), { errors: [], warnings: [] });
+  const { errors } = checkDeployment(RELATED(), v12Locks(old(...wrong)));
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /create-issue does not use the secret FRODO_CLI_ISSUES_TOKEN/);
+  // the handlers run the safe outputs: their token decides, not the copy in the safe-outputs configuration
+  assert.equal(checkDeployment(RELATED(), v12Locks(old(right[0], wrong[1]))).errors.length, 1);
+  // a lock without a handler configuration (the shape of the older tests above) is read from the safe-outputs configuration
+  assert.deepEqual(checkDeployment(RELATED(), healthy()), { errors: [], warnings: [] });
+});
+
+test('gh-aw 1.2: a handler configuration that cannot be read is one error, not a second one about the token', () => {
+  const locks = v12Locks(v12());
+  locks['issue-worker.lock.yml'] = `env:\n  GH_AW_SAFE_OUTPUTS_CONFIG: ${JSON.stringify(JSON.stringify(v12().config))}\n  GH_AW_SAFE_OUTPUTS_HANDLER_CONFIG: "not json"\n`;
+  const { errors } = checkDeployment(RELATED(), locks);
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /cannot read the compiled safe-output handler configuration/);
+  assert.equal(readHandlerConfig('nothing here'), null);
+  assert.equal(readHandlerConfig('GH_AW_SAFE_OUTPUTS_HANDLER_CONFIG: "not json"'), null);
+  assert.deepEqual(readHandlerConfig(handlerLock({}, { create_issue: { max: 1 } })), { create_issue: { max: 1 } });
+  assert.equal(readSafeOutputsConfig(handlerLock({ a: 1 }, { b: 2 })).a, 1, 'the handler configuration is not mistaken for the safe-outputs configuration');
+});
+
+test('the compile smoke runs this check on a compiled deployment with a related repository, so a gh-aw that moves the token again is caught in CI', () => {
+  const smoke = fs.readFileSync(new URL('../tools/ci-compile-smoke.sh', import.meta.url), 'utf8');
+  assert.ok(smoke.includes('applyCrossRepo'), 'the deployment is built with the updater\'s own settings for a related repository');
+  assert.ok(smoke.includes('gh aw compile issue-worker'), 'its issue worker is compiled by the pinned gh-aw');
+  assert.ok(smoke.includes('node "$root/scripts/check-deployment.mjs"'), 'and the check runs on it');
 });
 
 test('a disabled safe output and a missing lock file are errors', () => {
