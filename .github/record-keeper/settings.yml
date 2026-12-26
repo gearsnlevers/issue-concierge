@@ -8,3 +8,4 @@
 owners: [vscheuber/28791378]    # the accounts that approve acts, as login/id, for example [alice/1001, bob/1002]
 approvals: 1                    # how many owners must approve an act; 1 is the single-owner mode
 # witnesses: []                 # accounts that are told of every announced act but cannot approve, as login/id
+revert: pull-request            # report or pull-request: with pull-request the revert writer opens a pull request for each violation that the revert plan says can be reverted; with report it does nothing
